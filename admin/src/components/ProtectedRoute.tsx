@@ -1,23 +1,42 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import type { UserRole } from '../types';
+import type { PermissionKey } from '../types';
 
 interface Props {
   children: React.ReactNode;
-  /** If supplied, only users with this role are admitted; others see 403. */
-  requiredRole?: UserRole;
+  /** If supplied, only users holding this permission are admitted; others see 403. */
+  permission?: PermissionKey;
+  /** Owner-only route. */
+  ownerOnly?: boolean;
+}
+
+function Notice({ icon, title, tone, children, action }: {
+  icon: string; title: string; tone: 'red' | 'amber'; children: React.ReactNode; action?: React.ReactNode;
+}) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#f7f3ec] px-4">
+      <div className={`bg-white border ${tone === 'red' ? 'border-red-200' : 'border-amber-200'} rounded-2xl p-8 max-w-sm w-full text-center shadow`}>
+        <div className="text-4xl mb-3">{icon}</div>
+        <h2 className="font-semibold text-gray-800 mb-2">{title}</h2>
+        <p className="text-sm text-gray-500">{children}</p>
+        {action}
+      </div>
+    </div>
+  );
 }
 
 /**
  * Wraps any route that requires an active, authenticated session.
  *
  * - While auth state is loading → shows a full-screen spinner.
+ * - Account disabled by the owner → "account has been deactivated" notice.
  * - Unauthenticated → redirects to /login, preserving the intended URL.
- * - Authenticated but inactive (profile.active === false) → shows a locked notice.
- * - Authenticated but wrong role → shows a permission-denied notice.
+ * - Missing permission → access-denied notice.
+ *
+ * This is a UI convenience only; real enforcement is in firestore.rules.
  */
-export default function ProtectedRoute({ children, requiredRole }: Props) {
-  const { firebaseUser, profile, loading } = useAuth();
+export default function ProtectedRoute({ children, permission, ownerOnly }: Props) {
+  const { firebaseUser, profile, loading, deactivated, clearDeactivated, can, isOwner } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -31,6 +50,25 @@ export default function ProtectedRoute({ children, requiredRole }: Props) {
     );
   }
 
+  // Disabled by the owner (session already revoked client-side)
+  if (deactivated) {
+    return (
+      <Notice
+        icon="⛔" title="Account Deactivated" tone="amber"
+        action={
+          <button
+            onClick={clearDeactivated}
+            className="mt-5 text-sm text-amber-700 font-semibold hover:underline"
+          >
+            Back to sign in
+          </button>
+        }
+      >
+        Your account has been deactivated. Please contact the owner to regain access.
+      </Notice>
+    );
+  }
+
   // Not signed in at all
   if (!firebaseUser) {
     return <Navigate to="/login" state={{ from: location }} replace />;
@@ -39,47 +77,18 @@ export default function ProtectedRoute({ children, requiredRole }: Props) {
   // Signed in but profile doesn't exist in Firestore (unprovisioned account)
   if (!profile) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f7f3ec] px-4">
-        <div className="bg-white border border-red-200 rounded-2xl p-8 max-w-sm w-full text-center shadow">
-          <div className="text-4xl mb-3">🔒</div>
-          <h2 className="font-semibold text-gray-800 mb-2">Account Not Provisioned</h2>
-          <p className="text-sm text-gray-500">
-            Your Firebase account exists but has no staff profile.
-            Ask the owner to create your user record in Firestore.
-          </p>
-        </div>
-      </div>
+      <Notice icon="🔒" title="Account Not Provisioned" tone="red">
+        Your login exists but has no user profile, or you do not have access.
+        Ask the owner to add you under Users.
+      </Notice>
     );
   }
 
-  // Account has been deactivated
-  if (!profile.active) {
+  if ((ownerOnly && !isOwner) || (permission && !can(permission))) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f7f3ec] px-4">
-        <div className="bg-white border border-amber-200 rounded-2xl p-8 max-w-sm w-full text-center shadow">
-          <div className="text-4xl mb-3">⛔</div>
-          <h2 className="font-semibold text-gray-800 mb-2">Account Deactivated</h2>
-          <p className="text-sm text-gray-500">
-            Your account has been deactivated. Please contact the owner.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // Role check (e.g. owner-only routes)
-  if (requiredRole && profile.role !== requiredRole) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f7f3ec] px-4">
-        <div className="bg-white border border-red-200 rounded-2xl p-8 max-w-sm w-full text-center shadow">
-          <div className="text-4xl mb-3">🚫</div>
-          <h2 className="font-semibold text-gray-800 mb-2">Access Denied</h2>
-          <p className="text-sm text-gray-500">
-            This section requires <strong>{requiredRole}</strong> access.
-            Your role is <strong>{profile.role}</strong>.
-          </p>
-        </div>
-      </div>
+      <Notice icon="🚫" title="Access Denied" tone="red">
+        You do not have permission to open this section. Ask the owner to grant access.
+      </Notice>
     );
   }
 

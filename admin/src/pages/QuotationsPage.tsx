@@ -9,7 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import type { Quotation, QuotationStatus, PaymentMode, PaymentType } from '../types';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Toast from '../components/ui/Toast';
-import { printQuotation } from '../lib/quotationPdf';
+import { printQuotation, previewQuotation } from '../lib/quotationPdf';
 
 const STATUS_FILTERS = ['All', 'pending', 'approved', 'draft', 'rejected'] as const;
 
@@ -143,7 +143,7 @@ function RecordPaymentModal({ quotation, onClose, onSaved, uid }: PaymentModalPr
 
 export default function QuotationsPage() {
   const navigate = useNavigate();
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, can } = useAuth();
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
 
@@ -177,7 +177,9 @@ export default function QuotationsPage() {
     const matchSearch = !search
       || q.customerName.toLowerCase().includes(search.toLowerCase())
       || q.quotationNo.toLowerCase().includes(search.toLowerCase())
-      || q.customerPlace.toLowerCase().includes(search.toLowerCase());
+      || q.customerPlace.toLowerCase().includes(search.toLowerCase())
+      || (q.salesExecutive ?? '').toLowerCase().includes(search.toLowerCase())
+      || (q.approvedBy ?? '').toLowerCase().includes(search.toLowerCase());
     return matchFilter && matchSearch;
   });
 
@@ -188,10 +190,12 @@ export default function QuotationsPage() {
           <h2 className="text-xl font-bold text-gray-800">Quotations</h2>
           <p className="text-xs text-gray-400 mt-0.5">{quotations.length} total</p>
         </div>
-        <button onClick={() => navigate('/quotations/new')}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold text-white bg-gradient-to-r from-amber-600 to-amber-700 hover:opacity-90">
-          + New Quotation
-        </button>
+        {can('quotations.create') && (
+          <button onClick={() => navigate('/quotations/new')}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold text-white bg-gradient-to-r from-amber-600 to-amber-700 hover:opacity-90">
+            + New Quotation
+          </button>
+        )}
       </div>
 
       {/* Filters + search */}
@@ -228,6 +232,8 @@ export default function QuotationsPage() {
                 <th className="px-4 py-3.5 text-left font-semibold">Customer</th>
                 <th className="px-4 py-3.5 text-left font-semibold hidden md:table-cell">Date</th>
                 <th className="px-4 py-3.5 text-left font-semibold hidden md:table-cell">Valid Until</th>
+                <th className="px-4 py-3.5 text-left font-semibold hidden lg:table-cell">Sales Executive</th>
+                <th className="px-4 py-3.5 text-left font-semibold hidden lg:table-cell">Approved By</th>
                 <th className="px-4 py-3.5 text-right font-semibold">Amount</th>
                 <th className="px-4 py-3.5 text-left font-semibold">Status</th>
                 <th className="px-4 py-3.5 text-left font-semibold">Actions</th>
@@ -235,7 +241,7 @@ export default function QuotationsPage() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400 text-sm">Loading...</td></tr>
+                <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400 text-sm">Loading...</td></tr>
               ) : rows.length ? rows.map((r, idx) => (
                 <tr key={r.id} className={'border-b border-[#f0ece4] hover:bg-[#fdf8ee]' + (idx === rows.length - 1 ? ' border-b-0' : '')}>
                   <td className="px-4 py-3.5 font-mono text-xs text-amber-700 font-semibold">{r.quotationNo}</td>
@@ -245,6 +251,8 @@ export default function QuotationsPage() {
                   </td>
                   <td className="px-4 py-3.5 text-gray-600 hidden md:table-cell">{fmtDate(r.date)}</td>
                   <td className="px-4 py-3.5 text-gray-600 hidden md:table-cell">{fmtDate(r.validUntil)}</td>
+                  <td className="px-4 py-3.5 text-gray-700 hidden lg:table-cell">{r.salesExecutive || '--'}</td>
+                  <td className="px-4 py-3.5 text-gray-700 hidden lg:table-cell">{r.approvedBy || '--'}</td>
                   <td className="px-4 py-3.5 font-semibold text-gray-800 text-right">{fmtINR(r.grandTotal)}</td>
                   <td className="px-4 py-3.5">
                     <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${STATUS_CLASSES[r.status] ?? 'bg-gray-100 text-gray-700'}`}>
@@ -255,14 +263,16 @@ export default function QuotationsPage() {
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
 
                       {/* Edit */}
-                      <button
-                        onClick={() => navigate(`/quotations/${r.id}/edit`)}
-                        className="px-2 py-1 rounded border border-gray-200 text-gray-600 hover:border-amber-400 hover:text-amber-700 transition-colors">
-                        Edit
-                      </button>
+                      {can('quotations.edit') && (
+                        <button
+                          onClick={() => navigate(`/quotations/${r.id}/edit`)}
+                          className="px-2 py-1 rounded border border-gray-200 text-gray-600 hover:border-amber-400 hover:text-amber-700 transition-colors">
+                          Edit
+                        </button>
+                      )}
 
                       {/* Approve */}
-                      {r.status !== 'approved' && (
+                      {can('quotations.edit') && r.status !== 'approved' && (
                         <button
                           onClick={() => changeStatus(r, 'approved')}
                           className="px-2 py-1 rounded border border-green-200 text-green-700 hover:bg-green-50 transition-colors">
@@ -271,7 +281,7 @@ export default function QuotationsPage() {
                       )}
 
                       {/* Reject */}
-                      {r.status !== 'rejected' && (
+                      {can('quotations.edit') && r.status !== 'rejected' && (
                         <button
                           onClick={() => changeStatus(r, 'rejected')}
                           className="px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 transition-colors">
@@ -279,27 +289,8 @@ export default function QuotationsPage() {
                         </button>
                       )}
 
-                      {/* Create Order */}
-                      {r.status === 'approved' && (
-                        <button
-                          onClick={() => navigate('/orders', {
-                            state: {
-                              fromQuotation: true,
-                              quotationId:   r.id,
-                              quotationNo:   r.quotationNo,
-                              customerId:    r.customerId,
-                              customerName:  r.customerName,
-                              amount:        r.grandTotal,
-                              productSummary: r.items.map(i => i.name).join(', '),
-                            }
-                          })}
-                          className="px-2 py-1 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50 transition-colors">
-                          Create Order
-                        </button>
-                      )}
-
                       {/* Record Payment */}
-                      {r.status === 'approved' && (
+                      {can('payments.manage') && r.status === 'approved' && (
                         <button
                           onClick={() => setPaymentFor(r)}
                           className="px-2 py-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50 transition-colors">
@@ -307,25 +298,36 @@ export default function QuotationsPage() {
                         </button>
                       )}
 
-                      {/* Print PDF */}
+                      {/* Preview PDF (view only) */}
                       <button
-                        onClick={() => printQuotation(r)}
+                        onClick={() => previewQuotation(r)}
                         className="px-2 py-1 rounded border border-gray-200 text-gray-600 hover:border-amber-400 hover:text-amber-700 transition-colors">
-                        Print
+                        Preview
                       </button>
 
+                      {/* Print PDF */}
+                      {can('quotations.download') && (
+                        <button
+                          onClick={() => printQuotation(r)}
+                          className="px-2 py-1 rounded border border-gray-200 text-gray-600 hover:border-amber-400 hover:text-amber-700 transition-colors">
+                          Print
+                        </button>
+                      )}
+
                       {/* Delete */}
-                      <button
-                        onClick={() => { setConfirmId(r.id); setConfirmNo(r.quotationNo); }}
-                        className="px-2 py-1 rounded border border-red-100 text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors">
-                        Delete
-                      </button>
+                      {can('quotations.delete') && (
+                        <button
+                          onClick={() => { setConfirmId(r.id); setConfirmNo(r.quotationNo); }}
+                          className="px-2 py-1 rounded border border-red-100 text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors">
+                          Delete
+                        </button>
+                      )}
 
                     </div>
                   </td>
                 </tr>
               )) : (
-                <tr><td colSpan={7} className="px-4 py-12 text-center text-gray-400 text-sm">
+                <tr><td colSpan={9} className="px-4 py-12 text-center text-gray-400 text-sm">
                   {search || filter !== 'All' ? 'No quotations match your search.' : 'No quotations yet. Create your first one!'}
                 </td></tr>
               )}

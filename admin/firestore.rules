@@ -2,16 +2,138 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Users can read their own profile
-    match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-      allow write: if request.auth != null
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner';
+    // ─────────────────────────────────────────────────────────────────────────
+    // Helpers
+    //
+    // Every check reads the caller's own users/{uid} document, so disabling a
+    // user (active = false) or changing their role/permissions takes effect on
+    // the very next request, even if their sign-in session is still open.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function signedIn() {
+      return request.auth != null;
     }
 
-    // Authenticated users can read/write all other collections
-    match /{collection}/{document=**} {
-      allow read, write: if request.auth != null;
+    function meDoc() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
     }
+
+    // Signed in, has a profile, and has not been disabled
+    function isActive() {
+      return signedIn() && exists(meDoc()) && get(meDoc()).data.get('active', false) == true;
+    }
+
+    function isOwner() {
+      return isActive() && get(meDoc()).data.role == 'owner';
+    }
+
+    // Defaults per role. Keep in sync with ROLE_DEFAULTS in src/lib/permissions.ts
+    function roleDefault(role, p) {
+      return (role == 'manager' && p in [
+               'quotations.view', 'quotations.create', 'quotations.edit', 'quotations.download',
+               'customers.manage', 'payments.manage', 'reports.view'])
+          || (role == 'staff' && p in [
+               'quotations.view', 'quotations.create', 'quotations.download']);
+    }
+
+    function myPerms() {
+      return get(meDoc()).data.get('permissions', {});
+    }
+
+    // Owner: always. Others: per-user override if set, otherwise the role default.
+    function hasPerm(p) {
+      return isActive() && (
+        get(meDoc()).data.role == 'owner'
+        || (p in myPerms()
+              ? myPerms()[p] == true
+              : roleDefault(get(meDoc()).data.role, p))
+      );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Users
+    //  - owner: full control (add, edit role/permissions, disable, delete)
+    //  - everyone: may read their own profile (so the app can show "deactivated")
+    //  - everyone: may only stamp their own lastLoginAt; they can NOT change
+    //    role, active or permissions, so nobody can promote themselves.
+    // ─────────────────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read:   if isOwner() || (signedIn() && request.auth.uid == userId);
+      allow create: if isOwner();
+      allow update: if isOwner()
+                    || (isActive() && request.auth.uid == userId
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLoginAt']));
+      allow delete: if isOwner() && request.auth.uid != userId;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Audit log: append-only. Anyone active may add an entry for themselves;
+    // only the owner may read; nobody can edit or delete.
+    // ─────────────────────────────────────────────────────────────────────────
+    match /auditLogs/{logId} {
+      allow read:   if isOwner();
+      allow create: if isActive()
+                    && request.resource.data.keys().hasOnly(['uid', 'userName', 'userEmail', 'action', 'details', 'createdAt'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Quotations
+    // ─────────────────────────────────────────────────────────────────────────
+    // Owner/Admin: every quotation.
+    // Everyone else: only quotations they created themselves, and only with the matching permission.
+    match /quotations/{id} {
+      allow read:   if isOwner()
+                    || ((hasPerm('quotations.view') || hasPerm('quotations.edit'))
+                        && resource.data.createdBy == request.auth.uid);
+      // Must be stamped with the creator's own uid (revisions keep the original creator)
+      allow create: if isOwner()
+                    || ((hasPerm('quotations.create') || hasPerm('quotations.edit'))
+                        && request.resource.data.createdBy == request.auth.uid);
+      allow update: if isOwner()
+                    || (hasPerm('quotations.edit')
+                        && resource.data.createdBy == request.auth.uid
+                        && request.resource.data.createdBy == request.auth.uid);
+      allow delete: if isOwner()
+                    || (hasPerm('quotations.delete') && resource.data.createdBy == request.auth.uid);
+    }
+
+    match /counters/{name} {
+      allow read:  if isActive();
+      allow write: if name == 'quotations'
+                      ? (hasPerm('quotations.create') || hasPerm('quotations.edit'))
+                      : hasPerm('customers.manage');
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Customers, payments
+    // ─────────────────────────────────────────────────────────────────────────
+    match /customers/{id} {
+      allow read:  if isActive();
+      allow write: if hasPerm('customers.manage');
+    }
+
+    match /payments/{id} {
+      allow read, write: if hasPerm('payments.manage');
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Business settings and pricing lists
+    // Everyone active can read them (needed to build quotations / PDFs);
+    // only holders of the matching permission can change them.
+    // ─────────────────────────────────────────────────────────────────────────
+    match /appSettings/{doc} {
+      allow read:  if isActive();
+      allow write: if hasPerm('settings.manage');
+    }
+
+    match /appConfig/{doc} {
+      allow read:  if isActive();
+      allow write: if hasPerm('pricing.manage');
+    }
+
+    // Anything not listed above is denied.
   }
 }

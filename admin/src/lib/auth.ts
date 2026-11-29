@@ -9,12 +9,27 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db }    from './firebase';
 import type { UserProfile } from '../types';
 
+// Set by an explicit sign-in so AuthContext can record last-login + audit entry
+// once (and not on every page reload that restores an existing session).
+let loginPending = false;
+export function consumeLoginPending(): boolean {
+  const v = loginPending;
+  loginPending = false;
+  return v;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Sign in with email + password
 // Throws FirebaseError — let the caller handle and display the message.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function signIn(email: string, password: string) {
-  return signInWithEmailAndPassword(auth, email, password);
+  loginPending = true;
+  try {
+    return await signInWithEmailAndPassword(auth, email, password);
+  } catch (e) {
+    loginPending = false;
+    throw e;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

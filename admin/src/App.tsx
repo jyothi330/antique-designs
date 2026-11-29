@@ -7,11 +7,13 @@ import DashboardPage             from './pages/DashboardPage';
 import QuotationsPage            from './pages/QuotationsPage';
 import CreateQuotationPage       from './pages/CreateQuotationPage';
 import EditQuotationPage         from './pages/EditQuotationPage';
-import ProductsPage              from './pages/ProductsPage';
+import CreateReceiptPage         from './pages/CreateReceiptPage';
+import CreateInvoicePage         from './pages/CreateInvoicePage';
 import CustomersPage             from './pages/CustomersPage';
-import OrdersPage                from './pages/OrdersPage';
 import PaymentsPage              from './pages/PaymentsPage';
 import SettingsPage              from './pages/SettingsPage';
+import AdminPage                 from './pages/AdminPage';
+import UsersPage                 from './pages/UsersPage';
 
 export default function App() {
   return (
@@ -32,23 +34,17 @@ export default function App() {
             }
           >
             <Route index                    element={<DashboardPage />} />
-            <Route path="quotations"        element={<QuotationsPage />} />
-            <Route path="quotations/new"         element={<CreateQuotationPage />} />
-            <Route path="quotations/:id/edit"     element={<EditQuotationPage />} />
-            <Route path="products"          element={<ProductsPage />} />
-            <Route path="customers"         element={<CustomersPage />} />
-            <Route path="orders"            element={<OrdersPage />} />
-            <Route path="payments"          element={<PaymentsPage />} />
+            <Route path="quotations"        element={<ProtectedRoute permission="quotations.view"><QuotationsPage /></ProtectedRoute>} />
+            <Route path="quotations/new"         element={<ProtectedRoute permission="quotations.create"><CreateQuotationPage /></ProtectedRoute>} />
+            <Route path="quotations/:id/edit"     element={<ProtectedRoute permission="quotations.edit"><EditQuotationPage /></ProtectedRoute>} />
+            <Route path="admin"                   element={<ProtectedRoute permission="pricing.manage"><AdminPage /></ProtectedRoute>} />
+            <Route path="receipts/new"            element={<ProtectedRoute permission="quotations.create"><CreateReceiptPage /></ProtectedRoute>} />
+            <Route path="invoices/new"            element={<ProtectedRoute permission="quotations.create"><CreateInvoicePage /></ProtectedRoute>} />
+            <Route path="customers"         element={<ProtectedRoute permission="customers.manage"><CustomersPage /></ProtectedRoute>} />
+            <Route path="payments"          element={<ProtectedRoute permission="payments.manage"><PaymentsPage /></ProtectedRoute>} />
+            <Route path="users"             element={<ProtectedRoute ownerOnly><UsersPage /></ProtectedRoute>} />
 
-            {/* Owner only */}
-            <Route
-              path="settings"
-              element={
-                <ProtectedRoute requiredRole="owner">
-                  <SettingsPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="settings"                element={<ProtectedRoute permission="settings.manage"><SettingsPage /></ProtectedRoute>} />
           </Route>
 
           {/* Catch-all */}

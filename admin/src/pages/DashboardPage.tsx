@@ -6,66 +6,70 @@ import { useAuth } from '../contexts/AuthContext';
 import type { Quotation } from '../types';
 
 // ── live stats hook ───────────────────────────────────────────────────────────
-function useDashboardStats() {
+function useDashboardStats(enabled: boolean, uid: string | undefined, isOwner: boolean) {
   const [stats, setStats] = useState({
     quotations:   0,
     customers:    0,
     revenue:      0,
-    orders:       0,
-    activeOrders: 0,
-    loading:      true,
+    loading:      enabled,
   });
 
   useEffect(() => {
+    if (!enabled || !uid) return;
     async function load() {
-      try {
-        const ACTIVE_STATUSES = ['design_review', 'materials_ordered', 'in_production', 'quality_check', 'ready_to_ship'];
-        const [qSnap, cSnap, oSnap, revSnap, activeSnap] = await Promise.all([
-          getCountFromServer(collection(db, 'quotations')),
-          getCountFromServer(collection(db, 'customers')),
-          getCountFromServer(collection(db, 'orders')),
-          getDocs(query(collection(db, 'quotations'), where('status', '!=', 'rejected'))),
-          getDocs(query(collection(db, 'orders'), where('status', 'in', ACTIVE_STATUSES))),
-        ]);
+      // Owner sees totals for all quotations; everyone else only their own
+      const mine = isOwner ? [] : [where('createdBy', '==', uid!)];
+      // Independent requests: one failing must not blank out the others
+      const [qRes, cRes, revRes] = await Promise.allSettled([
+        getCountFromServer(query(collection(db, 'quotations'), ...mine)),
+        getCountFromServer(collection(db, 'customers')),
+        getDocs(query(collection(db, 'quotations'), ...mine)),
+      ]);
+      [qRes, cRes, revRes].forEach(r => { if (r.status === 'rejected') console.warn('Dashboard stat failed', r.reason); });
 
-        const revenue = revSnap.docs.reduce((sum, d) => {
-          const data = d.data() as Quotation;
-          return sum + (data.grandTotal || 0);
-        }, 0);
+      const revenue = revRes.status === 'fulfilled'
+        ? revRes.value.docs.reduce((sum, d) => {
+            const data = d.data() as Quotation;
+            return data.status === 'rejected' ? sum : sum + (Number(data.grandTotal) || 0);
+          }, 0)
+        : 0;
 
-        setStats({
-          quotations:   qSnap.data().count,
-          customers:    cSnap.data().count,
-          orders:       oSnap.data().count,
-          activeOrders: activeSnap.size,
-          revenue,
-          loading:      false,
-        });
-      } catch {
-        setStats(s => ({ ...s, loading: false }));
-      }
+      setStats({
+        quotations: qRes.status === 'fulfilled' ? qRes.value.data().count : 0,
+        customers:  cRes.status === 'fulfilled' ? cRes.value.data().count : 0,
+        revenue,
+        loading:    false,
+      });
     }
-    load();
-  }, []);
+    void load();
+  }, [enabled, uid, isOwner]);
 
   return stats;
 }
 
 // ── recent quotations hook ────────────────────────────────────────────────────
-function useRecentQuotations() {
+function useRecentQuotations(enabled: boolean, uid: string | undefined, isOwner: boolean) {
   const [rows, setRows] = useState<Quotation[]>([]);
   useEffect(() => {
-    getDocs(query(collection(db, 'quotations'), orderBy('createdAt', 'desc'), limit(5)))
-      .then(snap => setRows(snap.docs.map(d => ({ ...(d.data() as Quotation), id: d.id }))));
-  }, []);
+    if (!enabled || !uid) return;
+    const q = isOwner
+      ? query(collection(db, 'quotations'), orderBy('createdAt', 'desc'), limit(5))
+      : query(collection(db, 'quotations'), where('createdBy', '==', uid));
+    getDocs(q)
+      .then(snap => {
+        const list = snap.docs.map(d => ({ ...(d.data() as Quotation), id: d.id }));
+        if (!isOwner) list.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setRows(list.slice(0, 5));
+      })
+      .catch(() => undefined);
+  }, [enabled, uid, isOwner]);
   return rows;
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+/** Full amount in Indian format, e.g. ₹12,34,567 */
 function fmtRevenue(n: number): string {
-  if (n >= 10_00_000) return '₹' + (n / 10_00_000).toFixed(1) + 'L';
-  if (n >= 1_000)     return '₹' + (n / 1_000).toFixed(1) + 'K';
-  return '₹' + n.toLocaleString('en-IN');
+  return '₹' + Math.round(n).toLocaleString('en-IN');
 }
 
 function fmtINR(n: number): string {
@@ -92,17 +96,23 @@ function Badge({ status }: { status: string }) {
 
 // ── component ─────────────────────────────────────────────────────────────────
 export default function DashboardPage() {
-  const { profile } = useAuth();
+  const { profile, can, isOwner } = useAuth();
   const navigate    = useNavigate();
-  const stats       = useDashboardStats();
-  const recent      = useRecentQuotations();
+  const showReports = can('reports.view');
+  const showQuotes  = can('quotations.view');
+  const stats       = useDashboardStats(showReports, profile?.uid, isOwner);
+  const recent      = useRecentQuotations(showQuotes, profile?.uid, isOwner);
 
-  const statCards = [
+  const statCards = showReports ? [
     { label: 'Total Quotations', value: stats.loading ? '\u2026' : String(stats.quotations), icon: '&#128203;', color: 'text-amber-700', path: '/quotations' },
     { label: 'Total Customers',  value: stats.loading ? '\u2026' : String(stats.customers),  icon: '&#128101;', color: 'text-blue-700',   path: '/customers'  },
-    { label: 'Active Orders',    value: stats.loading ? '\u2026' : String(stats.activeOrders) + ' / ' + String(stats.orders), icon: '&#128230;', color: 'text-emerald-700', path: '/orders' },
     { label: 'Revenue (&#8377;)',value: stats.loading ? '\u2026' : fmtRevenue(stats.revenue), icon: '&#128176;', color: 'text-green-700',  path: '/quotations' },
-  ];
+  ] : [];
+  const quickActions = [
+    { label: 'New Quotation', path: '/quotations/new', color: 'bg-amber-600',   emoji: '📋', ok: can('quotations.create') },
+    { label: 'Add Customer',  path: '/customers',      color: 'bg-blue-600',    emoji: '👤', ok: can('customers.manage') },
+    { label: 'Quotations',    path: '/quotations',     color: 'bg-purple-600',  emoji: '📄', ok: can('quotations.view') },
+  ].filter(a => a.ok);
 
   return (
     <div>
@@ -115,7 +125,7 @@ export default function DashboardPage() {
       </p>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      {statCards.length > 0 && <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         {statCards.map(s => (
           <div key={s.label} onClick={() => navigate(s.path)}
             className="bg-white border border-[#ede5d4] rounded-xl p-4 hover:shadow-md transition-shadow cursor-pointer">
@@ -127,13 +137,13 @@ export default function DashboardPage() {
             <div className="text-xs text-gray-500 mt-0.5" dangerouslySetInnerHTML={{ __html: s.label }} />
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* Two-column */}
       <div className="grid lg:grid-cols-5 gap-5">
 
         {/* Recent Quotations */}
-        <div className="lg:col-span-3 bg-white border border-[#ede5d4] rounded-xl overflow-hidden">
+        {showQuotes && <div className="lg:col-span-3 bg-white border border-[#ede5d4] rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
             <h3 className="font-semibold text-gray-800 text-sm">Recent Quotations</h3>
             <button onClick={() => navigate('/quotations')} className="text-xs text-amber-700 hover:underline font-medium">
@@ -172,7 +182,7 @@ export default function DashboardPage() {
               </table>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* Quick actions */}
         <div className="lg:col-span-2 bg-white border border-[#ede5d4] rounded-xl overflow-hidden">
@@ -180,12 +190,7 @@ export default function DashboardPage() {
             <h3 className="font-semibold text-gray-800 text-sm">Quick Actions</h3>
           </div>
           <div className="p-4 grid grid-cols-2 gap-3">
-            {[
-              { label: 'New Quotation', path: '/quotations/new', color: 'bg-amber-600',   emoji: '📋' },
-              { label: 'Add Product',   path: '/products',       color: 'bg-emerald-600', emoji: '🪔' },
-              { label: 'Add Customer',  path: '/customers',      color: 'bg-blue-600',    emoji: '👤' },
-              { label: 'Quotations',    path: '/quotations',     color: 'bg-purple-600',  emoji: '📄' },
-            ].map(a => (
+            {quickActions.map(a => (
               <button key={a.label} onClick={() => navigate(a.path)}
                 className={`${a.color} text-white rounded-xl p-4 text-left hover:opacity-90 transition-opacity`}>
                 <div className="text-xl mb-2">{a.emoji}</div>
@@ -195,7 +200,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Revenue breakdown */}
-          <div className="px-5 pb-5">
+          {showReports && <div className="px-5 pb-5">
             <div className="bg-amber-50 border border-amber-100 rounded-xl p-4">
               <div className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-3">Revenue Summary</div>
               <div className="text-2xl font-bold text-amber-800">
@@ -203,7 +208,7 @@ export default function DashboardPage() {
               </div>
               <div className="text-xs text-amber-600 mt-1">Across {stats.quotations} quotation{stats.quotations !== 1 ? 's' : ''}</div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

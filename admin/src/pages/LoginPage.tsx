@@ -104,7 +104,7 @@ export default function LoginPage() {
                     type="email"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
-                    placeholder="antiquedesigns123@gmail.com"
+                    placeholder="Enter your email"
                     autoComplete="email"
                     className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm bg-gray-50 focus:outline-none focus:border-amber-500"
                   />
@@ -117,7 +117,7 @@ export default function LoginPage() {
                     type="password"
                     value={password}
                     onChange={e => setPassword(e.target.value)}
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     autoComplete="current-password"
                     className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm bg-gray-50 focus:outline-none focus:border-amber-500"
                   />
@@ -183,7 +183,7 @@ export default function LoginPage() {
                     type="email"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
-                    placeholder="antiquedesigns123@gmail.com"
+                    placeholder="Enter your email"
                     autoComplete="email"
                     className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm bg-gray-50 focus:outline-none focus:border-amber-500"
                   />

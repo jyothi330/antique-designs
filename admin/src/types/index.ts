@@ -4,7 +4,23 @@ import { Timestamp } from 'firebase/firestore';
 // USER / AUTH
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type UserRole = 'owner' | 'staff';
+export type UserRole = 'owner' | 'manager' | 'staff';
+
+/** Permission keys — see lib/permissions.ts for the labels and role defaults */
+export type PermissionKey =
+  | 'quotations.view'
+  | 'quotations.create'
+  | 'quotations.edit'
+  | 'quotations.delete'
+  | 'quotations.download'
+  | 'customers.manage'
+  | 'payments.manage'
+  | 'pricing.manage'
+  | 'settings.manage'
+  | 'reports.view'
+  | 'users.manage';
+
+export type PermissionMap = Partial<Record<PermissionKey, boolean>>;
 
 export interface UserProfile {
   uid: string;
@@ -12,8 +28,13 @@ export interface UserProfile {
   email: string;
   role: UserRole;
   active: boolean;
+  /** Per-user overrides on top of the role defaults. Owner always has everything. */
+  permissions?: PermissionMap;
+  lastLoginAt?: Timestamp;
+  createdBy?: string;
   createdAt: Timestamp;
   updatedAt?: Timestamp;
+  disabledAt?: Timestamp | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -111,6 +132,8 @@ export type QuotationStatus = 'draft' | 'pending' | 'approved' | 'rejected';
 export interface QuotationSubItem {
   desc: string;
   size?: string;
+  rateType?: string;      // Solid per sqft | Grill per sqft (blank = manual pricing); chosen per row after its thickness
+  shape?: string;         // Square / Rectangle | Half Round | Full Round (rows with a per-sqft rate type)
   unitPrice: number;
   qty: number;
   amount: number;         // unitPrice * qty — denormalised for display
@@ -118,24 +141,44 @@ export interface QuotationSubItem {
 
 export interface QuotationItem {
   name: string;
+  rateType?: string;      // legacy: older quotations stored one pricing type for the whole item; now it is per sub-item row
+  image?: string;         // item photo as a small JPEG data URL (see lib/imageUtils.ts)
   subItems: QuotationSubItem[];
+}
+
+/** Hand-filled details printed on the receipt page of the quotation PDF. Blank = leave the dotted line / use the automatic value. */
+export interface ReceiptFields {
+  no: string;
+  date: string;         // yyyy-mm-dd
+  receivedFrom: string; // blank -> customer name
+  amount: string;       // blank -> advance (advance % of grand total)
+  paymentRef: string;   // cash / cheque / D.D. no.
+  dated: string;        // yyyy-mm-dd
+  drawnOn: string;
+  towards: string;
 }
 
 export interface Quotation {
   id: string;
   quotationNo: string;
+  rootNo?: string;        // number of the original quotation (same for all its revisions)
+  revision?: number;      // 0/undefined = original, 1 = first edit, ...
   customerId: string;
   customerName: string;   // denormalised for list views
   customerPlace: string;
+  customerPhone?: string;
   hsnCode: string;
   items: QuotationItem[];
   subtotal: number;
   packingCharge: number;
   gstPercent: number;
   gstAmount: number;
+  discount?: number;
   grandTotal: number;
   approvedBy: string;
   approverPhone: string;
+  salesExecutive?: string;
+  receipt?: ReceiptFields;
   status: QuotationStatus;
   date: Timestamp;
   validUntil: Timestamp;
@@ -227,14 +270,26 @@ export interface AppSettings {
 // AUDIT LOG
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type AuditAction =
+  | 'login'
+  | 'quotation.created'
+  | 'quotation.edited'
+  | 'quotation.downloaded'
+  | 'user.created'
+  | 'user.activated'
+  | 'user.disabled'
+  | 'user.updated'
+  | 'user.permissions_changed'
+  | 'user.deleted'
+  | 'user.password_reset';
+
 export interface AuditLog {
   id: string;
   uid: string;
+  userName: string;
   userEmail: string;
-  action: string;           // e.g. 'quotation.created', 'order.status_changed'
-  entityType: string;       // 'quotation' | 'order' | 'payment' | 'user' | etc.
-  entityId: string;
-  details?: Record<string, unknown>;
+  action: AuditAction;
+  details: string;          // short human-readable text, e.g. quotation number or target user
   createdAt: Timestamp;
 }
 

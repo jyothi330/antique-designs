@@ -1,20 +1,42 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Timestamp } from 'firebase/firestore';
-import { createQuotation } from '../lib/quotations';
+import { createQuotation, buildQuotationNo, PACKING_PCT, packingFor } from '../lib/quotations';
+import { logActivity } from '../lib/audit';
+import { photoToDataUrl, assertPhotosFit } from '../lib/imageUtils';
+
+import { useDropdownOptions } from '../lib/dropdownOptions';
+import ItemNamePicker from '../components/ItemNamePicker';
+import SubDescPicker from '../components/SubDescPicker';
+import SizePicker from '../components/SizePicker';
+import { applyPricingRules, nextUnitPrice, priceBreakdown, priceNote } from '../lib/itemOptions';
+import type { ItemPick } from '../lib/itemOptions';
 import { useAuth } from '../contexts/AuthContext';
 import type { QuotationItem, QuotationSubItem } from '../types';
-import logoB64 from '../assets/logo.jpeg?inline';
-import { loadPdfSettings } from '../lib/quotationPdf';
+import { loadPdfSettings, buildQuotationHtml, ensurePdfFonts } from '../lib/quotationPdf';
 import type { PdfSettings } from '../lib/quotationPdf';
 
 // -- local form types ---------------------------------------------------------
-interface SubRow { desc: string; size: string; unitPrice: string; qty: string; }
-interface Item   { name: string; subs: SubRow[]; imageB64: string; }
+// cont = an extra size under the description of the row above (same description + pricing method + shape, own size / price / qty)
+// rateType = pricing method of the row, chosen after its thickness ('' = manual, no per sqft)
+interface SubRow { desc: string; rateType?: string; size: string; shape: string; unitPrice: string; qty: string; cont?: boolean; amt?: string; }
+interface Item   { name: string; subs: SubRow[]; imageB64: string; pick?: ItemPick; }
 
-const EMPTY_SUB: SubRow = { desc: '', size: '', unitPrice: '', qty: '1' };
+const EMPTY_SUB: SubRow = { desc: '', size: '', shape: '', unitPrice: '', qty: '1' };
+
+const VALID_DAYS = 28;
+
+function toLocalISO(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function addDaysISO(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return toLocalISO(new Date(y, m - 1, d + days));
+}
 
 function calcSubtotal(items: Item[]): number {
   return items.reduce((acc, item) =>
@@ -26,253 +48,14 @@ function fmtINR(n: number): string {
   return '\u20B9' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function fmtDate(d: string): string {
-  if (!d) return '--';
-  const [y, m, day] = d.split('-');
-  return `${day}-${m}-${y}`;
-}
-
-// -- PDF generation -----------------------------------------------------------
-
-const PDF_FALLBACK = {
-  companyName:      'ANTIQUE DESIGNS',
-  gstNumber:        '29ABTFA2399G1ZT',
-  address:          '#39/1 CHANNENAHALLI, KADABAGERE POST, MAGADI MAIN ROAD, BANGALORE SOUTH - 562130',
-  email:            'hello@antique-designs.com',
-  bankName:         'UNION BANK OF INDIA',
-  bankAccount:      '317225140000004',
-  bankIfsc:         'UBIN0931721',
-  bankBranch:       'CHANNENAHALLI',
-  advancePercent:   75,
-  deliveryLeadDays: 45,
-};
-
-function buildPdfHtml(params: {
-  custName: string; custPlace: string; qNo: string; hsn: string;
-  qDate: string; qValid: string; approvedBy: string; approverPhone: string;
-  packing: number; gstPct: number; items: Item[];
-  settings: PdfSettings | null;
-}): string {
-  const { custName, custPlace, qNo, hsn, qDate, qValid, approvedBy, approverPhone, packing, gstPct, items } = params;
-  const s = params.settings ?? PDF_FALLBACK;
-
-  let subtotal = 0;
-  let itemsHtml = '';
-  let specsHtml = '';
-  const subLabels = ['a','b','c','d','e','f','g','h','i','j'];
-
-  items.forEach((item, i) => {
-    let itemTotal = 0;
-    item.subs.forEach(s => { itemTotal += (parseFloat(s.unitPrice)||0) * (parseFloat(s.qty)||0); });
-    subtotal += itemTotal;
-
-    itemsHtml += `<div style="display:grid;grid-template-columns:32px 1fr 100px 50px 100px;border-bottom:1px solid #f0f0f0;">
-      <div style="padding:8px;color:#1a1a1a;font-weight:700;">${i+1}.</div>
-      <div style="padding:8px;font-weight:600;color:#1a1a1a;">${esc(item.name)}</div>
-      <div></div><div></div><div></div>
-    </div>`;
-
-    item.subs.forEach((sub, j) => {
-      const amt = (parseFloat(sub.unitPrice)||0) * (parseFloat(sub.qty)||0);
-      itemsHtml += `<div style="display:grid;grid-template-columns:32px 1fr 100px 50px 100px;border-bottom:1px solid #f8f8f8;">
-        <div style="padding:6px 8px;color:#e85d04;font-weight:700;">${subLabels[j]??j+1}.</div>
-        <div style="padding:6px 8px;font-size:12px;color:#333;">${esc(sub.desc)}${sub.size ? `<br><span style="color:#888;font-size:11px;">Size: ${esc(sub.size)}</span>` : ''}</div>
-        <div style="padding:6px 8px;text-align:right;font-size:12px;">${sub.unitPrice ? fmtINRraw(parseFloat(sub.unitPrice)||0) : ''}</div>
-        <div style="padding:6px 8px;text-align:center;font-size:12px;">${sub.qty||''}</div>
-        <div style="padding:6px 8px;text-align:right;font-size:12px;font-weight:600;">${amt>0 ? fmtINRraw(amt) : ''}</div>
-      </div>`;
-    });
-
-    specsHtml += `<div style="margin:18px 32px 0;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden;">
-      <div style="display:flex;justify-content:space-between;align-items:center;background:#f7f7f7;padding:8px 14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#555;border-bottom:1px solid #e0e0e0;">
-        <span>ITEM ${i+1}</span>
-        <span style="font-size:12px;color:#e85d04;font-weight:700;text-transform:none;letter-spacing:0;">${esc(item.name)}</span>
-      </div>
-      <div style="display:flex;">
-        ${item.imageB64
-          ? `<img src="${item.imageB64}" style="width:160px;min-height:120px;max-height:180px;object-fit:cover;flex-shrink:0;border-right:1px solid #e0e0e0;" />`
-          : `<div style="width:160px;min-height:120px;background:#f0f0f0;display:flex;align-items:center;justify-content:center;flex-shrink:0;border-right:1px solid #e0e0e0;font-size:11px;color:#aaa;">No image</div>`
-        }
-        <div style="padding:14px 16px;flex:1;">
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.08em;margin-bottom:8px;">SPECIFICATIONS</div>
-          <ul style="list-style:none;padding:0;">
-            ${item.subs.filter(s=>s.desc).map(sub =>
-              `<li style="font-size:11px;color:#333;margin-bottom:5px;display:flex;flex-wrap:wrap;align-items:center;gap:5px;">
-                <span style="color:#e85d04;font-weight:900;margin-right:4px;">&bull;</span>
-                <strong>${esc(sub.desc)}</strong>
-                ${sub.size ? `<span style="display:inline-block;border:1px solid #ccc;border-radius:4px;padding:1px 7px;font-size:10px;color:#333;font-weight:600;">${esc(sub.size)} &times; ${sub.qty||1} Nos</span>` : ''}
-              </li>`
-            ).join('')}
-          </ul>
-        </div>
-      </div>
-    </div>`;
-  });
-
-  const gstAmt = (subtotal + packing) * gstPct / 100;
-  const grand  = subtotal + packing + gstAmt;
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"/>
-<title>Quotation - ${esc(qNo)}</title>
-<style>
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a1a; font-size: 14px; background: #f4f4f4; }
-  .page { background: #fff; width: 850px; margin: 32px auto; box-shadow: 0 4px 24px rgba(0,0,0,.12); border-radius: 4px; }
-  @media print {
-    body { background: #fff; }
-    .page { box-shadow: none; margin: 0; width: 100%; page-break-after: always; }
-    .page:last-child { page-break-after: avoid; }
-  }
-</style>
-</head>
-<body>
-
-<!-- PAGE 1 -->
-<div class="page">
-  <div style="height:6px;background:linear-gradient(90deg,#e85d04,#ff8c42);"></div>
-
-  <div style="text-align:center;padding:28px 40px 20px;border-bottom:1px solid #e8e8e8;">
-    <h2 style="font-size:30px;font-weight:900;letter-spacing:.12em;color:#e85d04;text-transform:uppercase;">Quotation</h2>
-  </div>
-
-  <div style="text-align:center;padding:24px 40px 18px;border-bottom:1px solid #f0f0f0;">
-    <div style="display:flex;align-items:center;justify-content:center;gap:14px;">
-      <span style="font-size:28px;font-weight:900;letter-spacing:.14em;color:#1a1a1a;text-transform:uppercase;">${esc(s.companyName.split(' ')[0])}</span>
-      <img src="${logoB64}" alt="logo" style="height:48px;width:auto;object-fit:contain;" />
-      <span style="font-size:28px;font-weight:900;letter-spacing:.14em;color:#1a1a1a;text-transform:uppercase;">${esc(s.companyName.split(' ').slice(1).join(' ') || '')}</span>
-    </div>
-    <div style="font-size:12px;color:#888;margin-top:6px;letter-spacing:.06em;">Vintage inspired decorative metal art</div>
-    <div style="font-size:11px;color:#aaa;margin-top:5px;">${esc(s.address)}</div>
-  </div>
-
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid #f0f0f0;">
-    <div style="padding:10px 20px;border-right:1px solid #f0f0f0;font-size:12px;">
-      <span style="color:#888;">GST: </span><strong>${esc(s.gstNumber)}</strong>
-    </div>
-    <div style="padding:10px 20px;border-right:1px solid #f0f0f0;text-align:center;font-size:13px;font-weight:700;">
-      ${esc(qNo)}
-    </div>
-    <div style="padding:10px 20px;font-size:12px;text-align:right;">
-      <span style="color:#888;">EMAIL: </span><strong>${esc(s.email)}</strong>
-    </div>
-  </div>
-
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid #f0f0f0;">
-    <div style="padding:10px 20px;border-right:1px solid #f0f0f0;">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:3px;">Approved By</div>
-      <div style="font-size:13px;font-weight:700;">${esc(approvedBy)} (${esc(approverPhone)})</div>
-    </div>
-    <div style="padding:10px 20px;border-right:1px solid #f0f0f0;">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:3px;">HSN Code</div>
-      <div style="font-size:13px;font-weight:700;">${esc(hsn)}</div>
-    </div>
-    <div style="padding:10px 20px;display:grid;grid-template-columns:1fr 1fr;">
-      <div>
-        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:3px;">Date</div>
-        <div style="font-size:13px;font-weight:700;">${fmtDate(qDate)}</div>
-      </div>
-      <div>
-        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:3px;">Valid Until</div>
-        <div style="font-size:13px;font-weight:700;">${fmtDate(qValid)}</div>
-      </div>
-    </div>
-  </div>
-
-  <div style="padding:14px 24px;border-bottom:2px solid #f0f0f0;font-size:13px;">
-    <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:6px;">Bill To</div>
-    <div><span style="color:#888;">Name:</span> <strong>${custName.toUpperCase()}</strong></div>
-    <div style="margin-left:24px;margin-top:2px;"><span style="color:#888;">Place:</span> <strong>${custPlace.toUpperCase()}</strong></div>
-  </div>
-
-  <!-- Items table -->
-  <div style="margin:0;">
-    <div style="display:grid;grid-template-columns:32px 1fr 100px 50px 100px;background:#f7f7f7;border-bottom:2px solid #e0e0e0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#555;">
-      <div style="padding:10px 8px;">#</div>
-      <div style="padding:10px 8px;">Description</div>
-      <div style="padding:10px 8px;text-align:right;">Unit Price</div>
-      <div style="padding:10px 8px;text-align:center;">Qty</div>
-      <div style="padding:10px 8px;text-align:right;">Amount</div>
-    </div>
-    ${itemsHtml || '<div style="padding:20px;text-align:center;color:#aaa;font-size:12px;">No items</div>'}
-  </div>
-
-  <!-- Totals + Bank -->
-  <div style="display:grid;grid-template-columns:1fr 260px;border-top:2px solid #f0f0f0;margin-top:8px;">
-    <div style="padding:16px 20px;border-right:1px solid #f0f0f0;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#888;letter-spacing:.06em;margin-bottom:8px;">Bank Details</div>
-      ${[['Bank', s.bankName],['A/C No', s.bankAccount],['IFSC', s.bankIfsc],['Branch', s.bankBranch]].map(([k,v])=>
-        `<div style="display:flex;gap:10px;font-size:12px;margin-bottom:3px;"><span style="color:#888;min-width:52px;">${esc(k)}</span><span style="font-weight:600;">${esc(v)}</span></div>`
-      ).join('')}
-    </div>
-    <div style="padding:16px 20px;">
-      ${[['Subtotal', fmtINR(subtotal)],['Packing & Transport', fmtINR(packing)],[`GST (${gstPct}%)`, fmtINR(gstAmt)]].map(([l,v])=>
-        `<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;"><span style="color:#555;">${l}</span><span>${v}</span></div>`
-      ).join('')}
-      <div style="height:1px;background:#e0e0e0;margin:8px 0;"></div>
-      <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:800;">
-        <span>Grand Total</span><span style="color:#e85d04;">${fmtINR(grand)}</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- Terms -->
-  <div style="padding:16px 24px;background:#fdf8f4;border-top:1px solid #f0e8e2;">
-    <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#e85d04;letter-spacing:.06em;margin-bottom:8px;">Terms &amp; Conditions</div>
-    <ol style="padding-left:18px;font-size:11px;color:#555;line-height:1.7;">
-      <li>The delivery period is <strong>${s.deliveryLeadDays} days</strong> from the approval date of the decorative metal artwork, subject to receipt of advance payment and templates.</li>
-      <li><strong>${s.advancePercent}%</strong> must be paid in advance, and the remaining balance is due before delivery.</li>
-      <li>Once an order is placed, <strong>it cannot be cancelled</strong>.</li>
-      <li>We will supply the materials only. Installation/fixing must be carried out by your <strong>own carpenter</strong>.</li>
-      <li>We hope the above meets your requirements and look forward to serving you with your valued order.</li>
-      <li>Kindly issue all cheques in favour of "<strong>${esc(s.companyName)}</strong>."</li>
-    </ol>
-  </div>
-
-  <div style="border-top:1px solid #f0f0f0;padding:10px 24px;display:flex;justify-content:space-between;font-size:10px;color:#aaa;">
-    <span>GENERATED VIA ${esc(s.companyName.toUpperCase())}</span><span>PAGE 1 OF 2</span>
-  </div>
-</div>
-
-<!-- PAGE 2 -->
-<div class="page" style="margin-top:24px;">
-  <div style="height:6px;background:linear-gradient(90deg,#e85d04,#ff8c42);"></div>
-
-  <div style="text-align:center;padding:28px 40px 18px;border-bottom:2px solid #e85d04;">
-    <h2 style="font-size:18px;font-weight:900;letter-spacing:.1em;color:#e85d04;text-transform:uppercase;">Product Specifications &amp; Images</h2>
-  </div>
-
-  ${specsHtml || '<div style="padding:24px;text-align:center;color:#aaa;font-size:12px;">No items</div>'}
-
-  <div style="border-top:1px solid #f0f0f0;padding:10px 24px;display:flex;justify-content:space-between;font-size:10px;color:#aaa;margin-top:24px;">
-    <span>GENERATED VIA ${esc(s.companyName.toUpperCase())}</span><span>PAGE 2 OF 2</span>
-  </div>
-</div>
-
-</body>
-</html>`;
-}
-
-function esc(v: string): string {
-  return (v || '').toString()
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function fmtINRraw(n: number): string {
-  return n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
 
 // -- Component ----------------------------------------------------------------
 
 export default function CreateQuotationPage() {
   const navigate    = useNavigate();
   const location    = useLocation();
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, can } = useAuth();
+  const { approvers, salesExecutives, rates, parts, thicknesses } = useDropdownOptions();
 
   const locState = (location.state || {}) as { customerName?: string; customerPlace?: string; customerId?: string };
 
@@ -280,19 +63,19 @@ export default function CreateQuotationPage() {
   const [custPlace, setCustPlace] = useState(locState.customerPlace || '');
   const [customerId]              = useState(locState.customerId    || '');
 
-  const [qNo,           setQNo]           = useState('');
+  const [serial, setSerial] = useState('024'); // Design Req Code - only this starting number is typed by hand
   const [hsn,           setHsn]           = useState('74199930');
-  const [qDate,         setQDate]         = useState(() => new Date().toISOString().slice(0, 10));
-  const [qValid,        setQValid]        = useState(() => {
-    const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 10);
-  });
+  const [qDate,         setQDate]         = useState(() => toLocalISO(new Date()));
+  const [qValid,        setQValid]        = useState(() => addDaysISO(toLocalISO(new Date()), VALID_DAYS));
   const [approvedBy,    setApprovedBy]    = useState('ABHISHEK');
   const [approverPhone, setApproverPhone] = useState('9620202221');
-  const [packingCharge, setPackingCharge] = useState('1000');
+  const [salesExecutive, setSalesExecutive] = useState('');
   const [gstPct,        setGstPct]        = useState('5');
+  const [discountCharge, setDiscountCharge] = useState('0');
   const [items,         setItems]         = useState<Item[]>([]);
   const [saving,        setSaving]        = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [savedNo,       setSavedNo]       = useState<string | null>(null); // set once saved to Firestore
   const [pdfSettings,   setPdfSettings]   = useState<PdfSettings | null>(null);
 
   // Load Settings from Firestore to pre-fill defaults and use in PDF
@@ -301,20 +84,31 @@ export default function CreateQuotationPage() {
       setPdfSettings(s);
       // Pre-fill form defaults from Settings (only on first mount)
       setHsn(p => p === '74199930' ? s.companyName ? '74199930' : p : p);
-      setPackingCharge('1000'); // keep form default; Settings only affects PDF content
       setGstPct('5');
     });
   }, []);
 
+  const serialNum = parseInt(serial, 10);
+  const dateOk = !Number.isNaN(new Date(qDate).getTime());
+  const qNo = Number.isNaN(serialNum) || !dateOk ? '' : buildQuotationNo(
+    serialNum, new Date(qDate), salesExecutive, custPlace, custName,
+    salesExecutives.find(s => s.name === salesExecutive)?.code,
+  );
+  const qNoSuffix = qNo.replace(/^\d+/, ''); // _26-27_LA_MYS_NAME - built automatically
+
   const subtotal = calcSubtotal(items);
-  const packing  = parseFloat(packingCharge) || 0;
-  const gstAmt   = (subtotal + packing) * (parseFloat(gstPct) || 0) / 100;
-  const grand    = subtotal + packing + gstAmt;
+  const packing  = packingFor(subtotal);
+  const discount = parseFloat(discountCharge) || 0;
+  const gstAmt   = subtotal * (parseFloat(gstPct) || 0) / 100;
+  const grand    = subtotal + packing + gstAmt - discount;
 
   function addItem()             { setItems(p => [...p, { name: '', subs: [{ ...EMPTY_SUB }], imageB64: '' }]); }
   function removeItem(i: number) { setItems(p => p.filter((_, idx) => idx !== i)); }
-  function setItemName(i: number, v: string) {
-    setItems(p => p.map((it, idx) => idx === i ? { ...it, name: v } : it));
+  function setItemPick(i: number, pick: ItemPick, name: string) {
+    setItems(p => p.map((it, idx) => idx !== i ? it : {
+      ...it, pick, name,
+      subs: it.subs.map(s => ({ ...s, unitPrice: nextUnitPrice(s, s.rateType, name, rates, parts, thicknesses) })),
+    }));
   }
   function setItemImage(i: number, b64: string) {
     setItems(p => p.map((it, idx) => idx === i ? { ...it, imageB64: b64 } : it));
@@ -323,48 +117,104 @@ export default function CreateQuotationPage() {
     setItems(p => p.map((it, idx) => idx === i ? { ...it, subs: [...it.subs, { ...EMPTY_SUB }] } : it));
   }
   function removeSub(i: number, j: number) {
-    setItems(p => p.map((it, idx) => idx === i ? { ...it, subs: it.subs.filter((_, si) => si !== j) } : it));
+    setItems(p => p.map((it, idx) => {
+      if (idx !== i) return it;
+      const subs = it.subs.filter((_, si) => si !== j);
+      // the first size of a description was removed: the next size becomes the one that holds the description
+      if (!it.subs[j]?.cont && subs[j]?.cont) subs[j] = { ...subs[j], cont: false };
+      return { ...it, subs };
+    }));
   }
-  function setSub(i: number, j: number, field: keyof SubRow, v: string) {
-    setItems(p => p.map((it, idx) => idx !== i ? it : {
-      ...it, subs: it.subs.map((s, si) => si !== j ? s : { ...s, [field]: v }),
+  /** Another width x length under the same description (and shape) as row j, placed after that description's last size. */
+  function addSize(i: number, j: number) {
+    setItems(p => p.map((it, idx) => {
+      if (idx !== i) return it;
+      let at = j + 1;
+      while (it.subs[at]?.cont) at++;
+      const src = it.subs[j];
+      const extra: SubRow = { ...EMPTY_SUB, desc: src.desc, rateType: src.rateType, shape: src.shape, cont: true };
+      return { ...it, subs: [...it.subs.slice(0, at), extra, ...it.subs.slice(at)] };
+    }));
+  }
+  function setSub(i: number, j: number, field: Exclude<keyof SubRow, 'cont'>, v: string) {
+    setItems(p => p.map((it, idx) => {
+      if (idx !== i) return it;
+      // description / pricing method / shape are shared with the extra sizes right below the row
+      let end = j;
+      if (field === 'desc' || field === 'rateType' || field === 'shape') while (it.subs[end + 1]?.cont) end++;
+      return { ...it, subs: it.subs.map((s, si) => {
+        if (si < j || si > end) return s;
+        const next = { ...s, [field]: v };
+        // Amount typed by hand: the unit price follows (amount / qty)
+        if (field === 'amt') {
+          const q = parseFloat(s.qty) || 1;
+          const a = parseFloat(v);
+          next.unitPrice = Number.isFinite(a) && a > 0 ? String(Math.round((a / q) * 1e6) / 1e6) : '';
+          return next;
+        }
+        // Solid / Grill per sqft: unit price = rate (material + thickness + pricing method) x area in sq ft (shape + size).
+        // Manual pricing never calculates. Qty is not part of it: amount = unit price x qty is worked out wherever it is shown.
+        if (field !== 'unitPrice' && field !== 'qty') {
+          return applyPricingRules(next, field, it.name, rates, parts, thicknesses);
+        }
+        return next;
+      }) };
     }));
   }
 
-  async function saveQuotation() {
+  /** Validates the form; returns true if OK (alerts otherwise). */
+  function validateForm(): boolean {
     if (!custName.trim() || !custPlace.trim()) {
       alert('Customer name and place are required.');
-      return;
+      return false;
     }
-    if (items.length === 0) { alert('Add at least one line item.'); return; }
+    if (!qNo) { alert('Design Req Code (starting number) is required.'); return false; }
+    if (items.length === 0) { alert('Add at least one line item.'); return false; }
+    return true;
+  }
+
+  /** Persists the quotation to Firestore once; later calls return the saved number. */
+  async function persistQuotation(): Promise<string> {
+    if (savedNo) return savedNo;
+    assertPhotosFit(items.map(it => it.imageB64));
+    const qItems: QuotationItem[] = items.map(it => ({
+      name: it.name,
+      ...(it.imageB64 ? { image: it.imageB64 } : {}),
+      subItems: it.subs.map(s => {
+        const up = parseFloat(s.unitPrice) || 0;
+        const q  = parseFloat(s.qty) || 0;
+        return { desc: s.desc, size: s.size, ...(s.rateType ? { rateType: s.rateType } : {}), ...(s.shape ? { shape: s.shape } : {}), unitPrice: up, qty: q, amount: up * q } as QuotationSubItem;
+      }),
+    }));
+    const { quotationNo } = await createQuotation({
+      customerId: customerId || '',
+      customerName: custName.trim(),
+      customerPlace: custPlace.trim(),
+      hsnCode: hsn,
+      items: qItems,
+      subtotal,
+      packingCharge: packing,
+      gstPercent: parseFloat(gstPct) || 0,
+      gstAmount: gstAmt,
+      discount,
+      grandTotal: grand,
+      approvedBy,
+      approverPhone,
+      salesExecutive,
+      status: 'pending',
+      date:       Timestamp.fromDate(new Date(qDate)),
+      validUntil: Timestamp.fromDate(new Date(qValid)),
+      createdBy: firebaseUser!.uid,
+    }, serialNum);
+    setSavedNo(quotationNo);
+    return quotationNo;
+  }
+
+  async function saveQuotation() {
+    if (!validateForm()) return;
     setSaving(true);
     try {
-      const qItems: QuotationItem[] = items.map(it => ({
-        name: it.name,
-        subItems: it.subs.map(s => {
-          const up = parseFloat(s.unitPrice) || 0;
-          const q  = parseFloat(s.qty) || 0;
-          return { desc: s.desc, size: s.size, unitPrice: up, qty: q, amount: up * q } as QuotationSubItem;
-        }),
-      }));
-      const { quotationNo } = await createQuotation({
-        customerId: customerId || '',
-        customerName: custName.trim(),
-        customerPlace: custPlace.trim(),
-        hsnCode: hsn,
-        items: qItems,
-        subtotal,
-        packingCharge: packing,
-        gstPercent: parseFloat(gstPct) || 0,
-        gstAmount: gstAmt,
-        grandTotal: grand,
-        approvedBy,
-        approverPhone,
-        status: 'pending',
-        date:       Timestamp.fromDate(new Date(qDate)),
-        validUntil: Timestamp.fromDate(new Date(qValid)),
-        createdBy: firebaseUser!.uid,
-      });
+      const quotationNo = await persistQuotation();
       alert(`Quotation ${quotationNo} saved!`);
       navigate('/quotations');
     } catch (e) {
@@ -375,11 +225,31 @@ export default function CreateQuotationPage() {
   }
 
   function getPdfHtml() {
-    return buildPdfHtml({
-      custName, custPlace, qNo, hsn, qDate, qValid,
-      approvedBy, approverPhone,
-      packing, gstPct: parseFloat(gstPct) || 0,
-      items,
+    return buildQuotationHtml({
+      custName,
+      custPlace,
+      qNo,
+      hsn,
+      qDate,
+      qValid,
+      approvedBy,
+      approverPhone,
+      salesExecutive,
+      items: items.map(it => ({
+        name: it.name,
+        imageB64: it.imageB64,
+        subs: it.subs.map(s => {
+          const up = parseFloat(s.unitPrice) || 0;
+          const q  = parseFloat(s.qty) || 0;
+          return { desc: s.desc, size: s.size, unitPrice: up, qty: s.qty, amount: up * q };
+        }),
+      })),
+      subtotal,
+      packing,
+      gstPct: parseFloat(gstPct) || 0,
+      gstAmt,
+      discount,
+      grandTotal: grand,
       settings: pdfSettings,
     });
   }
@@ -394,6 +264,7 @@ export default function CreateQuotationPage() {
       alert('Pop-up blocked. Allow pop-ups for this site and try again.');
       return;
     }
+    void logActivity('quotation.downloaded', `${savedNo || custName.trim() || 'new quotation'} (print/preview)`);
     win.addEventListener('load', () => {
       win.focus();
       win.print();
@@ -403,6 +274,7 @@ export default function CreateQuotationPage() {
   }
 
   async function downloadPdf() {
+    if (!validateForm()) return;
     setGeneratingPdf(true);
     try {
       const html = getPdfHtml();
@@ -417,8 +289,12 @@ export default function CreateQuotationPage() {
         iframe.srcdoc = html;
       });
 
-      // Wait for images (logo) to load inside iframe
+      // Wait for images (logo) and fonts to load inside iframe
       const iDoc = iframe.contentDocument!;
+      if (iDoc.fonts && iDoc.fonts.ready) {
+        await iDoc.fonts.ready;
+      }
+      await ensurePdfFonts();
       await Promise.all(
         Array.from(iDoc.images).map(img =>
           img.complete ? Promise.resolve() : new Promise(r => { img.onload = r; img.onerror = r; })
@@ -426,7 +302,7 @@ export default function CreateQuotationPage() {
       );
 
       // Give a short paint settle
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 350));
 
       const pages = Array.from(iDoc.querySelectorAll<HTMLElement>('.page'));
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -441,13 +317,13 @@ export default function CreateQuotationPage() {
           backgroundColor: '#ffffff',
           windowWidth: 900,
         });
-        const imgData = canvas.toDataURL('image/jpeg', 0.92);
+        const imgData = canvas.toDataURL('image/jpeg', 0.95);
         const imgW = A4_W;
         const imgH = (canvas.height / canvas.width) * A4_W;
 
         if (i > 0) pdf.addPage();
 
-        // If page content is taller than A4, scale it to fit
+        // Match exact A4 page size
         if (imgH <= A4_H) {
           pdf.addImage(imgData, 'JPEG', 0, 0, imgW, imgH);
         } else {
@@ -464,6 +340,17 @@ export default function CreateQuotationPage() {
       ].filter(Boolean).join('_') + '.pdf';
 
       pdf.save(filename);
+      void logActivity('quotation.downloaded', savedNo || filename);
+
+      // Also save the quotation record (only once, even if downloaded again)
+      if (!savedNo) {
+        try {
+          const no = await persistQuotation();
+          alert(`PDF downloaded and quotation ${no} saved!`);
+        } catch (e) {
+          alert('PDF downloaded, but saving the quotation failed: ' + (e instanceof Error ? e.message : String(e)));
+        }
+      }
     } catch (e) {
       alert('PDF generation failed: ' + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -482,10 +369,10 @@ export default function CreateQuotationPage() {
         <button onClick={() => navigate('/quotations')} className="text-sm text-gray-500 hover:underline">&larr; Back</button>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-5">
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_290px] gap-5">
 
         {/* -- Form -- */}
-        <div className="lg:col-span-2 space-y-5">
+        <div className="space-y-5 min-w-0">
 
           {/* Customer & Meta */}
           <div className="bg-white border border-[#ede5d4] rounded-xl p-5">
@@ -499,14 +386,19 @@ export default function CreateQuotationPage() {
                   placeholder="e.g. Mahadeva A S" className={inp} />
               </div>
               <div>
-                <label className={lbl}>Place / City *</label>
+                <label className={lbl}>Place *</label>
                 <input type="text" value={custPlace} onChange={e => setCustPlace(e.target.value)}
                   placeholder="e.g. Mysore" className={inp} />
               </div>
               <div>
-                <label className={lbl}>Quotation No.</label>
-                <input type="text" value={qNo} onChange={e => setQNo(e.target.value)}
-                  placeholder="Auto-generated on save" className={inp} />
+                <label className={lbl}>Design Req Code *</label>
+                <div className={inp + ' flex items-center focus-within:border-amber-500 !p-0 overflow-hidden'}>
+                  <input type="text" inputMode="numeric" value={serial}
+                    onChange={e => setSerial(e.target.value.replace(/\D/g, ''))}
+                    placeholder="024" size={Math.max(serial.length, 3)}
+                    className="bg-transparent pl-3 py-2 text-sm font-mono font-semibold text-gray-800 outline-none" />
+                  <span className="pr-3 py-2 text-sm font-mono text-gray-500 break-all">{qNoSuffix}</span>
+                </div>
               </div>
               <div>
                 <label className={lbl}>HSN Code</label>
@@ -515,7 +407,11 @@ export default function CreateQuotationPage() {
               </div>
               <div>
                 <label className={lbl}>Date</label>
-                <input type="date" value={qDate} onChange={e => setQDate(e.target.value)} className={inp} />
+                <input type="date" value={qDate} className={inp}
+                  onChange={e => {
+                    setQDate(e.target.value);
+                    if (e.target.value) setQValid(addDaysISO(e.target.value, VALID_DAYS));
+                  }} />
               </div>
               <div>
                 <label className={lbl}>Valid Until</label>
@@ -523,11 +419,21 @@ export default function CreateQuotationPage() {
               </div>
               <div>
                 <label className={lbl}>Approved By</label>
-                <input type="text" value={approvedBy} onChange={e => setApprovedBy(e.target.value)} className={inp} />
+                <select value={approvedBy} className={inp}
+                  onChange={e => { setApprovedBy(e.target.value); setApproverPhone(approvers.find(a => a.name === e.target.value)?.phone ?? ''); }}>
+                  {(approvers.some(a => a.name === approvedBy) ? approvers : [{ name: approvedBy, phone: '' }, ...approvers]).map(a => <option key={a.name} value={a.name}>{a.name}</option>)}
+                </select>
               </div>
               <div>
                 <label className={lbl}>Approver Phone</label>
                 <input type="text" value={approverPhone} onChange={e => setApproverPhone(e.target.value)} className={inp} />
+              </div>
+              <div>
+                <label className={lbl}>Sales Executive</label>
+                <select value={salesExecutive} onChange={e => setSalesExecutive(e.target.value)} className={inp}>
+                  <option value="">Select sales executive</option>
+                  {salesExecutives.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
+                </select>
               </div>
             </div>
           </div>
@@ -555,9 +461,8 @@ export default function CreateQuotationPage() {
                   <span className="text-xs font-bold text-amber-700">Item {i + 1}</span>
                   <button onClick={() => removeItem(i)} className="text-gray-400 hover:text-red-500 text-sm leading-none">&times;</button>
                 </div>
-                <input type="text" value={item.name} onChange={e => setItemName(i, e.target.value)}
-                  placeholder='e.g. Main Door : in Brass metal casting with antique finish'
-                  className="w-full border border-amber-200 rounded-lg px-3 py-2 text-sm bg-white mb-3 focus:outline-none focus:border-amber-500" />
+                <ItemNamePicker name={item.name} pick={item.pick} onChange={(pick, name) => setItemPick(i, pick, name)}
+                  className="w-full border border-amber-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-amber-500" />
 
                 {/* Photo upload */}
                 <div className="mb-3">
@@ -580,46 +485,63 @@ export default function CreateQuotationPage() {
                       <input type="file" accept="image/*" className="hidden"
                         onChange={e => {
                           const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = ev => setItemImage(i, ev.target?.result as string);
-                          reader.readAsDataURL(file);
                           e.target.value = '';
+                          if (!file) return;
+                          photoToDataUrl(file).then(d => setItemImage(i, d)).catch(err => alert(err.message));
                         }}
                       />
                     </label>
                   )}
                 </div>
 
-                <div className="grid grid-cols-12 gap-2 mb-1.5 text-xs font-semibold text-gray-400 uppercase tracking-wide px-1">
+                <div className="grid grid-cols-[repeat(13,minmax(0,1fr))] gap-2 mb-1.5 text-xs font-semibold text-gray-400 uppercase tracking-wide px-1">
                   <div className="col-span-1"></div>
                   <div className="col-span-4">Description</div>
-                  <div className="col-span-3">Size</div>
+                  <div className="col-span-3">Width &times; Length (inches)</div>
                   <div className="col-span-2">Unit &#8377;</div>
                   <div className="col-span-1">Qty</div>
-                  <div className="col-span-1 text-right">Amt</div>
+                  <div className="col-span-2 text-right">Amt</div>
                 </div>
 
                 {item.subs.map((sub, j) => {
                   const amt = (parseFloat(sub.unitPrice) || 0) * (parseFloat(sub.qty) || 0);
+                  const brk = priceBreakdown(sub, sub.rateType, item.name, rates, parts, thicknesses);
+                  const groupNo = item.subs.slice(0, j + 1).filter(s => !s.cont).length - 1;
+                  const lastOfGroup = !item.subs[j + 1]?.cont;
                   return (
-                    <div key={j} className="grid grid-cols-12 gap-2 mb-2 items-center">
-                      <div className="col-span-1 text-xs text-amber-600 font-bold text-center">{subAlpha[j] ?? j+1}.</div>
-                      <input className="col-span-4 border border-gray-200 rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-amber-400"
-                        value={sub.desc} onChange={e => setSub(i, j, 'desc', e.target.value)} placeholder="Description" />
-                      <input className="col-span-3 border border-gray-200 rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-amber-400"
-                        value={sub.size} onChange={e => setSub(i, j, 'size', e.target.value)} placeholder='18"x24"' />
+                    <Fragment key={j}>
+                    <div className="grid grid-cols-[repeat(13,minmax(0,1fr))] gap-2 mb-2 items-center">
+                      <div className="col-span-1 text-xs text-amber-600 font-bold text-center">{sub.cont ? '' : (subAlpha[groupNo] ?? groupNo + 1) + '.'}</div>
+                      {sub.cont
+                        ? <div className="col-span-4 text-[11px] text-gray-400 pl-2">same description &mdash; another size</div>
+                        : <SubDescPicker desc={sub.desc} onChange={v => setSub(i, j, 'desc', v)}
+                          rateType={sub.rateType} onRateTypeChange={v => setSub(i, j, 'rateType', v)}
+                          shape={sub.shape} onShapeChange={v => setSub(i, j, 'shape', v)}
+                        className="w-full border border-gray-200 rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-amber-400" />}
+                      <SizePicker size={sub.size} hint={sub.rateType ? priceNote(brk, sub.shape) : undefined} onChange={v => setSub(i, j, 'size', v)}
+                        className="w-full border border-gray-200 rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-amber-400" />
                       <input type="number" className="col-span-2 border border-gray-200 rounded px-2 py-1.5 text-xs bg-white text-right focus:outline-none focus:border-amber-400"
                         value={sub.unitPrice} onChange={e => setSub(i, j, 'unitPrice', e.target.value)} placeholder="0" />
                       <input type="number" className="col-span-1 border border-gray-200 rounded px-2 py-1.5 text-xs bg-white text-center focus:outline-none focus:border-amber-400"
                         value={sub.qty} onChange={e => setSub(i, j, 'qty', e.target.value)} min="1" />
-                      <div className="col-span-1 flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold text-gray-700 text-right flex-1">
-                          {amt > 0 ? amt.toLocaleString('en-IN') : '--'}
-                        </span>
+                      <div className="col-span-2 flex items-center justify-between gap-1">
+                        <input type="text" inputMode="decimal" placeholder="0"
+                          className="min-w-0 flex-1 border border-gray-200 rounded px-1 py-1.5 text-xs font-semibold text-gray-700 text-right bg-white focus:outline-none focus:border-amber-400"
+                          value={sub.amt !== undefined && Math.abs((parseFloat(sub.amt) || 0) - amt) < 0.01
+                            ? sub.amt
+                            : (amt > 0 ? String(Math.round(amt * 100) / 100) : '')}
+                          onChange={e => setSub(i, j, 'amt', e.target.value.replace(/[^\d.]/g, ''))} />
                         <button onClick={() => removeSub(i, j)} className="text-gray-300 hover:text-red-400 text-sm leading-none">&times;</button>
                       </div>
                     </div>
+                    {lastOfGroup && sub.desc && (
+                      <div className="grid grid-cols-[repeat(13,minmax(0,1fr))] gap-2 mb-2 -mt-1">
+                        <button onClick={() => addSize(i, j)} className="col-start-2 col-span-4 justify-self-start text-xs text-amber-700 border border-dashed border-amber-300 rounded px-3 py-1 hover:bg-amber-50 font-medium">
+                          + Add size
+                        </button>
+                      </div>
+                    )}
+                    </Fragment>
                   );
                 })}
 
@@ -634,17 +556,22 @@ export default function CreateQuotationPage() {
           {/* Charges */}
           <div className="bg-white border border-[#ede5d4] rounded-xl p-5">
             <h3 className="font-semibold text-gray-700 text-sm mb-4 pb-3 border-b border-gray-100">Charges &amp; Tax</h3>
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
               <div>
-                <label className={lbl}>Packing &amp; Transport (&#8377;)</label>
-                <input type="number" value={packingCharge} onChange={e => setPackingCharge(e.target.value)} className={inp} />
+                <label className={lbl}>Packing &amp; Transport ({PACKING_PCT}% of subtotal)</label>
+                <input type="text" value={fmtINR(packing)} readOnly className={inp + ' opacity-70 cursor-not-allowed'} />
               </div>
               <div>
                 <label className={lbl}>GST (%)</label>
                 <input type="number" value={gstPct} onChange={e => setGstPct(e.target.value)} className={inp} />
               </div>
+              <div>
+                <label className={lbl}>Discount (&#8377;)</label>
+                <input type="number" value={discountCharge} onChange={e => setDiscountCharge(e.target.value)} className={inp} />
+              </div>
             </div>
           </div>
+
         </div>
 
         {/* -- Summary panel -- */}
@@ -661,6 +588,11 @@ export default function CreateQuotationPage() {
               <div className="flex justify-between text-gray-500">
                 <span>GST ({gstPct}%)</span><span className="font-medium text-gray-800">{fmtINR(gstAmt)}</span>
               </div>
+              {discount > 0 && (
+                <div className="flex justify-between text-emerald-600 font-medium">
+                  <span>Discount</span><span>- {fmtINR(discount)}</span>
+                </div>
+              )}
               <div className="h-px bg-gray-200 my-2" />
               <div className="flex justify-between font-bold text-base">
                 <span className="text-gray-800">Grand Total</span>
@@ -673,14 +605,18 @@ export default function CreateQuotationPage() {
                 className="w-full py-2.5 rounded-lg text-sm font-bold text-white bg-gradient-to-r from-amber-600 to-amber-700 hover:opacity-90 disabled:opacity-50">
                 {saving ? 'Saving...' : 'Save Quotation'}
               </button>
-              <button onClick={downloadPdf} disabled={generatingPdf}
-                className="w-full py-2.5 rounded-lg text-sm font-bold text-white bg-gradient-to-r from-blue-600 to-blue-700 hover:opacity-90 transition-colors disabled:opacity-50">
-                {generatingPdf ? 'Generating PDF...' : 'Download PDF'}
-              </button>
-              <button onClick={previewPdf}
-                className="w-full py-2.5 rounded-lg text-sm font-bold border border-amber-600 text-amber-700 hover:bg-amber-50 transition-colors">
-                Preview &amp; Print
-              </button>
+              {can('quotations.download') && (
+                <button onClick={downloadPdf} disabled={generatingPdf}
+                  className="w-full py-2.5 rounded-lg text-sm font-bold text-white bg-gradient-to-r from-blue-600 to-blue-700 hover:opacity-90 transition-colors disabled:opacity-50">
+                  {generatingPdf ? 'Generating PDF...' : 'Download PDF'}
+                </button>
+              )}
+              {can('quotations.download') && (
+                <button onClick={previewPdf}
+                  className="w-full py-2.5 rounded-lg text-sm font-bold border border-amber-600 text-amber-700 hover:bg-amber-50 transition-colors">
+                  Preview &amp; Print
+                </button>
+              )}
               <button onClick={() => navigate('/quotations')}
                 className="w-full py-2.5 rounded-lg text-sm font-medium text-gray-500 hover:bg-gray-50 border border-gray-200 transition-colors">
                 Cancel

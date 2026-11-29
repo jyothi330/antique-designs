@@ -20,17 +20,19 @@ const REQUIRED_VARS = [
 ] as const;
 
 /** True when all required env vars are present and non-empty */
+const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {} as Record<string, string>;
+
 export const firebaseConfigured: boolean = REQUIRED_VARS.every(
-  k => !!(import.meta.env as Record<string, string>)[k],
+  k => !!env[k],
 );
 
-const firebaseConfig = {
-  apiKey:            import.meta.env.VITE_FIREBASE_API_KEY             as string,
-  authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN         as string,
-  projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID          as string,
-  storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET      as string,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string,
-  appId:             import.meta.env.VITE_FIREBASE_APP_ID              as string,
+export const firebaseConfig = {
+  apiKey:            env.VITE_FIREBASE_API_KEY             as string,
+  authDomain:        env.VITE_FIREBASE_AUTH_DOMAIN         as string,
+  projectId:         env.VITE_FIREBASE_PROJECT_ID          as string,
+  storageBucket:     env.VITE_FIREBASE_STORAGE_BUCKET      as string,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID as string,
+  appId:             env.VITE_FIREBASE_APP_ID              as string,
 };
 
 // Only initialise when config is present — prevents crash when .env.local is missing

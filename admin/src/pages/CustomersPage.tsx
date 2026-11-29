@@ -127,7 +127,7 @@ export default function CustomersPage() {
                       <td className="px-5 py-4 text-gray-500 text-xs hidden md:table-cell truncate max-w-xs">{c.address || '—'}</td>
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-2 text-xs">
-                          <button onClick={() => navigate('/quotations/new', { state: { customerId: c.id, customerName: c.name, customerPlace: c.place } })}
+                          <button onClick={() => navigate('/quotations/new', { state: { customerId: c.id, customerName: c.name, customerPlace: c.place, customerPhone: c.phone } })}
                             className="text-amber-700 hover:underline font-medium">New Quote</button>
                           <span className="text-gray-300">|</span>
                           <button onClick={() => handleEdit(cDoc)} className="text-gray-500 hover:underline">Edit</button>
