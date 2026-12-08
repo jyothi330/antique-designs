@@ -1,16 +1,45 @@
 import { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { Timestamp } from 'firebase/firestore';
 import ReceiptFieldsCard from '../components/ReceiptFieldsCard';
+import Toast from '../components/ui/Toast';
 import { EMPTY_RECEIPT, buildReceiptDocumentHtml } from '../lib/receiptPage';
 import { loadPdfSettings } from '../lib/quotationPdf';
+import { addPayment, updatePayment } from '../lib/payments';
+import { useAuth } from '../contexts/AuthContext';
 import type { PdfSettings } from '../lib/quotationPdf';
-import type { ReceiptFields } from '../types';
+import type { PaymentMode, PaymentType, ReceiptFields } from '../types';
+
+/** "Towards" dropdown text -> payment type stored on the Payments page. */
+function typeFromTowards(towards: string): PaymentType {
+  const t = towards.toLowerCase();
+  if (t.includes('advance')) return 'advance';
+  if (t.includes('partial')) return 'partial';
+  if (t.includes('full'))    return 'full';
+  return 'other';
+}
+
+/** Free text in "By Cash / Cheque / D.D. No." -> payment mode (best guess, 'other' when unclear). */
+function modeFromRef(ref: string): PaymentMode {
+  const r = ref.toLowerCase();
+  if (/credit|card/.test(r)) return 'credit_card';
+  if (/cheque|check|d\.?d\b/.test(r)) return 'cheque';
+  if (/upi|online|gpay|phonepe|paytm/.test(r)) return 'upi';
+  if (/neft/.test(r)) return 'neft';
+  if (/rtgs/.test(r)) return 'rtgs';
+  if (/cash/.test(r)) return 'cash';
+  return 'other';
+}
 
 export default function CreateReceiptPage() {
+  const { firebaseUser } = useAuth();
   const [receipt,       setReceipt]       = useState<ReceiptFields>(EMPTY_RECEIPT);
   const [pdfSettings,   setPdfSettings]   = useState<PdfSettings | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [toast,         setToast]         = useState<{ msg: string; type: 'success' | 'error' | 'info' } | null>(null);
+  // Payment record created by the last download, so downloading the same receipt again updates it instead of duplicating it
+  const [saved, setSaved] = useState<{ id: string; key: string } | null>(null);
 
   useEffect(() => { loadPdfSettings().then(setPdfSettings); }, []);
 
@@ -44,6 +73,39 @@ export default function CreateReceiptPage() {
     }, { once: true });
   }
 
+  /** Records the receipt on the Payments page (type = Advance / Partial / Full from "Towards"). */
+  async function saveToPayments(): Promise<{ msg: string; type: 'success' | 'error' | 'info' }> {
+    const name = receipt.receivedFrom.trim();
+    const amount = parseFloat(receipt.amount);
+    if (!name || !(amount > 0)) return { msg: 'PDF downloaded. Not saved to Payments: enter "Received from" and an amount.', type: 'info' };
+    if (!firebaseUser) return { msg: 'PDF downloaded. Not saved to Payments: not signed in.', type: 'error' };
+    try {
+      const type = typeFromTowards(receipt.towards);
+      const key = `${receipt.no.trim()}|${name}`;
+      const data = {
+        orderId:      receipt.no.trim(),
+        customerId:   '',
+        customerName: name,
+        amount,
+        type,
+        mode:         modeFromRef(receipt.paymentRef),
+        status:       'received' as const,
+        date:         Timestamp.fromDate(new Date(receipt.date || receipt.dated || new Date().toISOString().slice(0, 10))),
+        ...(receipt.paymentRef.trim() ? { referenceNo: receipt.paymentRef.trim() } : {}),
+        notes:        `Receipt: ${receipt.towards}`,
+      };
+      if (saved && saved.key === key) {
+        await updatePayment(saved.id, data);
+        return { msg: `PDF downloaded. Payment updated (${receipt.towards}).`, type: 'success' };
+      }
+      const id = await addPayment({ ...data, createdBy: firebaseUser.uid });
+      setSaved({ id, key });
+      return { msg: `PDF downloaded. Payment saved (${receipt.towards}).`, type: 'success' };
+    } catch (e) {
+      return { msg: 'PDF downloaded, but saving to Payments failed: ' + (e instanceof Error ? e.message : String(e)), type: 'error' };
+    }
+  }
+
   async function downloadReceipt() {
     setGeneratingPdf(true);
     try {
@@ -59,13 +121,24 @@ export default function CreateReceiptPage() {
       await new Promise(r => setTimeout(r, 350));
 
       const page = iDoc.querySelector<HTMLElement>('.page')!;
-      const canvas = await html2canvas(page, { scale: 2, useCORS: true, allowTaint: true, backgroundColor: '#ffffff', windowWidth: 900 });
+      // html2canvas measures font baselines with a 1px <img> probe added to THIS page. Tailwind's
+      // preflight makes every img display:block, which pushes all text ~8px low in the PDF.
+      const probeFix = document.createElement('style');
+      probeFix.textContent = 'img[src^="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP"] { display: inline !important; vertical-align: baseline !important; }';
+      document.head.appendChild(probeFix);
+      let canvas: HTMLCanvasElement;
+      try {
+        canvas = await html2canvas(page, { scale: 2, useCORS: true, allowTaint: true, backgroundColor: '#ffffff', windowWidth: 900 });
+      } finally {
+        probeFix.remove();
+      }
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 210, Math.min((canvas.height / canvas.width) * 210, 297));
       document.body.removeChild(iframe);
 
       const name = receipt.receivedFrom.trim().replace(/\s+/g, '_').toUpperCase();
       pdf.save(['RECEIPT', receipt.no.trim(), name].filter(Boolean).join('_') + '.pdf');
+      setToast(await saveToPayments());
     } catch (e) {
       alert('PDF generation failed: ' + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -92,6 +165,7 @@ export default function CreateReceiptPage() {
           </button>
         </div>
       </div>
+      {toast && <Toast message={toast.msg} type={toast.type} duration={6000} onClose={() => setToast(null)} />}
     </div>
   );
 }

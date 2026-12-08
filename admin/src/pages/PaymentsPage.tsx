@@ -19,6 +19,7 @@ const STATUS_CLASSES: Record<PaymentStatus, string> = {
 
 const TYPE_LABEL: Record<PaymentType, string> = {
   advance_75: '75% Advance',
+  advance:    'Advance Payment',
   balance_25: '25% Balance',
   full:       'Full Payment',
   partial:    'Partial',
@@ -26,7 +27,7 @@ const TYPE_LABEL: Record<PaymentType, string> = {
 };
 
 const MODE_LABEL: Record<PaymentMode, string> = {
-  cash:   'Cash', cheque: 'Cheque', upi: 'UPI',
+  cash:   'Cash', cheque: 'Cheque', upi: 'UPI', credit_card: 'Credit Card',
   neft:   'NEFT', rtgs:   'RTGS',  other: 'Other',
 };
 
@@ -200,7 +201,7 @@ export default function PaymentsPage() {
   const totalPending  = payments
     .filter(p => p.status === 'pending')
     .reduce((s, p) => s + p.amount, 0);
-  const advances      = payments.filter(p => p.type === 'advance_75').length;
+  const advances      = payments.filter(p => p.type === 'advance_75' || p.type === 'advance').length;
 
   const rows = payments.filter(p => {
     const matchFilter = filter === 'all' || p.status === filter;

@@ -18,6 +18,13 @@ export async function addPayment(
   return ref.id;
 }
 
+export async function updatePayment(
+  docId: string,
+  data: Partial<Omit<Payment, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>,
+): Promise<void> {
+  await updateDoc(doc(db, COL, docId), { ...data, updatedAt: serverTimestamp() });
+}
+
 export async function updatePaymentStatus(
   docId: string,
   status: Payment['status'],

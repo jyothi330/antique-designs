@@ -9,7 +9,7 @@ import type { DropdownOptions } from '../lib/dropdownOptions';
 // To add another dropdown in future: add its list to DropdownOptions (lib/dropdownOptions.ts),
 // then add one entry here.
 
-type StringListKey = 'itemTypes' | 'materials' | 'finishes' | 'parts' | 'thicknesses';
+type StringListKey = 'itemTypes' | 'materials' | 'finishes' | 'parts' | 'thicknesses' | 'invoiceItems';
 
 interface PairSection {
   kind: 'pair';
@@ -40,6 +40,7 @@ const SECTIONS: Section[] = [
   { kind: 'list', key: 'finishes',    title: 'Finishes',  hint: 'Third dropdown on a line item.',                  placeholder: 'e.g. With Antique Finish' },
   { kind: 'list', key: 'parts',       title: 'Sub-item Descriptions', hint: 'Description dropdown on each sub-item row (e.g. Borders).', placeholder: 'e.g. Pillars' },
   { kind: 'list', key: 'thicknesses', title: 'Thickness', hint: 'Thickness dropdown shown after a description is chosen.',   placeholder: 'e.g. 6mm' },
+  { kind: 'list', key: 'invoiceItems', title: 'Invoice Items', hint: 'Descriptions offered in the "Description of Goods" dropdown on Create Invoice.', placeholder: 'e.g. Brass Artware & Round' },
 ];
 
 const inp = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-gray-50 focus:outline-none focus:border-amber-500';
@@ -239,7 +240,7 @@ function AdminDashboard({ onLock }: { onLock: () => void }) {
           <h3 className="font-semibold text-gray-700 text-sm mb-1">Rates per sqft</h3>
           <p className="text-xs text-gray-400 mb-4 pb-3 border-b border-gray-100">
             Brass Metal Casting price of one sq ft for &quot;Solid per sqft&quot; and &quot;Grill per sqft&quot; at each thickness. White Metal Casting is automatically 40% less. Leave a box empty to enter that price by hand on the quotation.
-            Unit price = rate &times; area in sq ft. Width and length are typed in inches: Square/Rectangle = (W&times;L)&divide;144, Half Round = that &divide; 2, Full Round = &pi;&times;(Diameter&divide;2)&sup2;&divide;144.
+            Unit price = rate &times; area in sq ft. Size is typed in inches: Square/Rectangle = (W&times;L)&divide;144, Half Round = &pi;&times;d&sup2;&divide;8&divide;144, Full Round = &pi;&times;d&sup2;&divide;4&divide;144 (&pi; = 3.14, d = diameter typed in the Width box).
           </p>
           <RatesEditor thicknesses={options.thicknesses} rates={options.rates}
             onChange={next => update('rates', next)} />

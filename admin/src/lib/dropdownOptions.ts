@@ -13,6 +13,8 @@ export interface DropdownOptions {
   finishes:        string[];
   parts:           string[];
   thicknesses:     string[];
+  /** Ready-made descriptions offered on Create Invoice ("Description of Goods"). */
+  invoiceItems:    string[];
   /** BRASS price of one sqft, keyed "<Solid|Grill per sqft>|<thickness>" (see rateKey). White metal = 60% of it. */
   rates:           Record<string, number>;
 }
@@ -25,6 +27,7 @@ export const DEFAULT_OPTIONS: DropdownOptions = {
   finishes:        ITEM_FINISHES,
   parts:           SUB_PARTS,
   thicknesses:     SUB_THICKNESS,
+  invoiceItems:    ['Brass Artware & Square'],
   rates:           DEFAULT_RATES,
 };
 

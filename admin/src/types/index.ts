@@ -221,8 +221,8 @@ export interface Order {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type PaymentStatus  = 'pending' | 'received' | 'failed' | 'refunded';
-export type PaymentMode    = 'cash' | 'cheque' | 'upi' | 'neft' | 'rtgs' | 'other';
-export type PaymentType    = 'advance_75' | 'balance_25' | 'full' | 'partial' | 'other';
+export type PaymentMode    = 'cash' | 'cheque' | 'upi' | 'credit_card' | 'neft' | 'rtgs' | 'other';
+export type PaymentType    = 'advance_75' | 'advance' | 'balance_25' | 'full' | 'partial' | 'other';
 
 export interface Payment {
   id: string;

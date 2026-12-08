@@ -125,21 +125,24 @@ const positive = (v: string): number => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+/** pi as used on the price sheet (3.14, not Math.PI). */
+const PI = 3.14;
+
 /**
  * Area in SQ FT of a piece whose size is typed in INCHES. Returns 0 while the size is empty, zero or invalid.
  *  - Square / Rectangle : (W x L) / 144
- *  - Half Round         : (W x L) / 144 / 2      (rectangular bounding size)
- *  - Full Round         : pi x (D / 2)^2 / 144   (D = diameter, typed in the Width box)
+ *  - Half Round         : (1/2) x pi x r^2 = pi x d^2 / 8, then / 144   (d = diameter, typed in the Width box)
+ *  - Full Round         : pi x r^2 = pi x d^2 / 4, then / 144            (d = diameter, typed in the Width box)
  */
 export function areaSqft(shape: string | undefined, size: string): number {
   const parsed = parseSize(size);
   if (!parsed) return 0;
   const w = positive(parsed.w);
   const l = positive(parsed.l);
-  if (shape === 'Full Round') return w ? (Math.PI * (w / 2) ** 2) / 144 : 0;
+  if (shape === 'Full Round') return w ? (PI * w * w) / 4 / 144 : 0;
+  if (shape === 'Half Round') return w ? (PI * w * w) / 8 / 144 : 0;
   if (!w || !l) return 0;
-  const sqft = (w * l) / 144;
-  return shape === 'Half Round' ? sqft / 2 : sqft;
+  return (w * l) / 144;
 }
 
 export interface PriceBreakdown {
@@ -222,6 +225,8 @@ export function priceNote(b: PriceBreakdown, shape?: string): string | undefined
   const parts: string[] = [];
   if (b.area > 0) parts.push(`Area ${b.area.toFixed(4)} sq ft`);
   if (b.rate !== null) parts.push(`₹${b.rate.toLocaleString('en-IN')} / sq ft`);
-  if (!parts.length) return shape === 'Full Round' ? 'Full Round: width = diameter' : undefined;
-  return parts.join(' × ');
+  const note = parts.join(' × ');
+  if (shape !== 'Full Round' && shape !== 'Half Round') return note || undefined;
+  const diameter = 'Width = diameter (length not used)';
+  return note ? `${diameter}. ${note}` : diameter;
 }

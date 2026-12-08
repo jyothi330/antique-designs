@@ -3,7 +3,7 @@ import logoB64 from '../assets/logoData';
 import type { ReceiptFields } from '../types';
 
 export const EMPTY_RECEIPT: ReceiptFields = {
-  no: '', date: '', receivedFrom: '', amount: '', paymentRef: '', dated: '', drawnOn: '', towards: 'Advance',
+  no: '', date: '', receivedFrom: '', amount: '', paymentRef: '', dated: '', drawnOn: '', towards: 'Advance Payment',
 };
 
 /** yyyy-mm-dd -> dd-mm-yyyy (blank stays blank) */
@@ -63,6 +63,10 @@ const field = (label: string, value = '', width?: number) =>
     <span style="${LINE}flex:1;">${esc(value)}</span>
   </div>`;
 
+/** Right-hand column (Date / Dated / towards / signature) shares one width and left edge so everything lines up. */
+const RIGHT_COL = 300;
+const COL_GAP = 32;
+
 export interface ReceiptParams {
   companyName: string;
   address: string;
@@ -121,25 +125,25 @@ export function buildReceiptPageHtml(p: ReceiptParams): string {
         <div style="height:2px;background:#ff8c42;margin:16px 0 22px;"></div>
 
         <div style="display:flex;flex-direction:column;gap:22px;">
-          <div style="display:flex;justify-content:space-between;gap:32px;align-items:flex-end;">
-            <div style="display:flex;align-items:flex-end;gap:8px;">
+          <div style="display:flex;gap:${COL_GAP}px;align-items:flex-end;">
+            <div style="display:flex;align-items:flex-end;gap:8px;flex:1;">
               <span style="font-size:14px;font-weight:800;color:#1a1208;line-height:22px;">No.</span>
               <span style="${LINE}width:110px;color:#dc2626;font-size:16px;font-weight:800;white-space:nowrap;overflow:hidden;">${esc(receiptNo)}</span>
             </div>
-            ${field('Date :', fmtReceiptDate(f.date), 240)}
+            ${field('Date :', fmtReceiptDate(f.date), RIGHT_COL)}
           </div>
           ${field('Received from Mr./Mrs./Ms.', received)}
           <div style="display:flex;align-items:flex-end;gap:8px;flex:1;">
             <span style="${LABEL}">a sum of Rupees</span>
             <span style="${LINE}flex:1;font-size:${wordsSize}px;white-space:nowrap;overflow:hidden;">${esc(words)}</span>
           </div>
-          <div style="display:flex;gap:24px;">
+          <div style="display:flex;gap:${COL_GAP}px;">
             ${field('by Cash / Cheque / D.D. No.', f.paymentRef)}
-            ${field('Dated', fmtReceiptDate(f.dated), 200)}
+            ${field('Dated', fmtReceiptDate(f.dated), RIGHT_COL)}
           </div>
-          <div style="display:flex;gap:24px;">
+          <div style="display:flex;gap:${COL_GAP}px;">
             ${field('Drawn on', f.drawnOn)}
-            ${field('towards', f.towards)}
+            ${field('towards', f.towards, RIGHT_COL)}
           </div>
         </div>
 
@@ -149,7 +153,7 @@ export function buildReceiptPageHtml(p: ReceiptParams): string {
             <span style="font-size:20px;font-weight:800;color:#1a1208;">Rs.</span>
             <div style="border:2px solid #374151;border-radius:8px;padding:6px 22px;font-size:20px;font-weight:800;color:#1a1208;box-shadow:0 2px 0 #9ca3af;">${amt} /-</div>
           </div>
-          <div style="width:240px;text-align:center;">
+          <div style="width:${RIGHT_COL}px;text-align:center;">
             <div style="font-size:10.5px;font-weight:700;color:#374151;margin-bottom:42px;">For ${esc(p.companyName.toUpperCase())}</div>
             <div style="border-top:1.5px solid #374151;padding-top:5px;font-size:9.5px;font-weight:700;letter-spacing:.12em;color:#374151;">SIGNATURE</div>
           </div>

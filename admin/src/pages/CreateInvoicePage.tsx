@@ -7,6 +7,7 @@ import { getQuotationByNo } from '../lib/quotations';
 import { getCustomer } from '../lib/customers';
 import { useAuth } from '../contexts/AuthContext';
 import { loadPdfSettings } from '../lib/quotationPdf';
+import { useDropdownOptions } from '../lib/dropdownOptions';
 import type { PdfSettings } from '../lib/quotationPdf';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -16,9 +17,11 @@ interface PayRow  { date: string; mode: string; amount: string; }
 
 const EMPTY_ITEM: ItemRow = { desc: '', unitPrice: '', qty: '1' };
 const EMPTY_PAY:  PayRow  = { date: '', mode: '', amount: '' };
+const PAY_MODES = ['CASH', 'CHEQUE', 'UPI', 'CREDIT CARD'];
 
 export default function CreateInvoicePage() {
   const { firebaseUser, isOwner } = useAuth();
+  const { invoiceItems } = useDropdownOptions();
   const [pdfSettings,   setPdfSettings]   = useState<PdfSettings | null>(null);
   // Result of looking the invoice number up as a quotation number (`no` = the number it was for)
   const [lookup, setLookup] = useState<{ no: string; state: 'found' | 'missing' | 'error'; msg: string } | null>(null);
@@ -91,6 +94,12 @@ export default function CreateInvoicePage() {
 
   const setItem = (i: number, f: keyof ItemRow, v: string) =>
     setItems(p => p.map((it, idx) => idx === i ? { ...it, [f]: v } : it));
+  /** Picking a ready-made description replaces the name part and keeps any "Size: ..." already typed. */
+  const pickItem = (i: number, name: string) => {
+    if (!name) return;
+    const size = /Size:.*/is.exec(items[i].desc);
+    setItem(i, 'desc', name + (size ? '  ' + size[0].trim() : '  Size: '));
+  };
   const setPay = (i: number, f: keyof PayRow, v: string) =>
     setPayments(p => p.map((it, idx) => idx === i ? { ...it, [f]: v } : it));
 
@@ -162,9 +171,9 @@ export default function CreateInvoicePage() {
       }
       document.body.removeChild(iframe);
 
-      // Fit on one A4 page (shrinks only if the sheet is taller than the page)
+      // Fit on one A4 page, edge to edge so the orange border reaches the page edge (shrinks only if taller)
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const margin = 6;
+      const margin = 0;
       let w = 210 - margin * 2;
       let h = (canvas.height / canvas.width) * w;
       if (h > 297 - margin * 2) { h = 297 - margin * 2; w = (canvas.width / canvas.height) * h; }
@@ -237,8 +246,14 @@ export default function CreateInvoicePage() {
           {items.map((it, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 mb-2 items-start">
               <div className="col-span-1 text-xs text-amber-600 font-bold text-center pt-2.5">{i + 1}</div>
-              <textarea className={inp + ' col-span-11 sm:col-span-5 resize-none'} rows={2} value={it.desc}
-                onChange={e => setItem(i, 'desc', e.target.value)} placeholder='Brass Artware & Square  Size: W-5"  X  H-5"' />
+              <div className="col-span-11 sm:col-span-5 space-y-1.5">
+                <select className={inp} value="" onChange={e => pickItem(i, e.target.value)}>
+                  <option value="">Select item...</option>
+                  {invoiceItems.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+                <textarea className={inp + ' resize-none'} rows={2} value={it.desc}
+                  onChange={e => setItem(i, 'desc', e.target.value)} placeholder='Or type: Brass Artware & Square  Size: W-5"  X  H-5"' />
+              </div>
               <input type="number" min="0" className={inp + ' col-span-5 sm:col-span-2 text-right'} value={it.unitPrice}
                 onChange={e => setItem(i, 'unitPrice', e.target.value)} placeholder="0" />
               <input type="number" min="0" className={inp + ' col-span-3 sm:col-span-1 text-center'} value={it.qty}
@@ -282,7 +297,10 @@ export default function CreateInvoicePage() {
           {payments.map((p, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 mb-2 items-center">
               <input className={inp + ' col-span-4'} type="date" value={p.date} onChange={e => setPay(i, 'date', e.target.value)} />
-              <input className={inp + ' col-span-4'} value={p.mode} placeholder="CASH / UPI / CHEQUE" onChange={e => setPay(i, 'mode', e.target.value.toUpperCase())} />
+              <select className={inp + ' col-span-4'} value={p.mode} onChange={e => setPay(i, 'mode', e.target.value)}>
+                <option value="">Select mode</option>
+                {PAY_MODES.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
               <input className={inp + ' col-span-3 text-right'} type="number" min="0" value={p.amount} placeholder="Amount" onChange={e => setPay(i, 'amount', e.target.value)} />
               <button onClick={() => setPayments(prev => prev.length > 1 ? prev.filter((_, idx) => idx !== i) : [{ ...EMPTY_PAY }])}
                 className="col-span-1 text-gray-300 hover:text-red-400 text-lg leading-none">&times;</button>

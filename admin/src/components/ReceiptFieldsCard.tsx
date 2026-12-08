@@ -16,6 +16,9 @@ interface Props {
   title?: string;
 }
 
+const TOWARDS_OPTIONS = ['Advance Payment', 'Partial Payment', 'Full Payment'];
+const PAY_MODES = ['CASH', 'CHEQUE', 'UPI', 'CREDIT CARD'];
+
 /** "Receipt (last page of PDF)" card: the hand-filled fields printed on page 3 of the quotation PDF. */
 export default function ReceiptFieldsCard({ value, onChange, inp, lbl, autoNo, autoName, autoAmount, description, title }: Props) {
   const set = (k: keyof ReceiptFields) => (e: { target: { value: string } }) =>
@@ -51,8 +54,11 @@ export default function ReceiptFieldsCard({ value, onChange, inp, lbl, autoNo, a
         </div>
         <div>
           <label className={lbl}>By Cash / Cheque / D.D. No.</label>
-          <input type="text" value={value.paymentRef} onChange={set('paymentRef')}
-            placeholder="e.g. ONLINE 8257272972727" className={inp} />
+          <input type="text" list="receipt-pay-modes" value={value.paymentRef} onChange={set('paymentRef')}
+            placeholder="Select or type, e.g. UPI 8257272972727" className={inp} />
+          <datalist id="receipt-pay-modes">
+            {PAY_MODES.map(m => <option key={m} value={m} />)}
+          </datalist>
         </div>
         <div>
           <label className={lbl}>Dated</label>
@@ -64,7 +70,11 @@ export default function ReceiptFieldsCard({ value, onChange, inp, lbl, autoNo, a
         </div>
         <div>
           <label className={lbl}>Towards</label>
-          <input type="text" value={value.towards} onChange={set('towards')} placeholder="Advance" className={inp} />
+          <select value={value.towards} onChange={set('towards')} className={inp}>
+            {/* a value saved earlier (e.g. "Advance") stays selectable until changed */}
+            {value.towards && !TOWARDS_OPTIONS.includes(value.towards) && <option value={value.towards}>{value.towards}</option>}
+            {TOWARDS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+          </select>
         </div>
       </div>
     </div>
