@@ -1861,6 +1861,14 @@
       .about-card-header { padding: 18px 18px 14px !important; }
     }
   </style>
+<!-- Meta Pixel Code -->
+<script>
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '1132819399508348');
+fbq('track', 'PageView');
+</script>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1132819399508348&ev=PageView&noscript=1"/></noscript>
+<!-- End Meta Pixel Code -->
 </head>
 <body>
 
@@ -2454,7 +2462,7 @@
   <div class="container">
     <div class="text-center reveal" style="margin-bottom:40px;">
       <div class="section-label mx-auto">Follow Us on Instagram</div>
-      <h2 class="section-title dark">@antique_designs_india</h2>
+      <h2 class="section-title dark" style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;text-transform:none;">@antique_designs_india</h2>
       <div class="gold-divider"></div>
       <p class="section-desc dark mx-auto">Latest reels and videos from our atelier.</p>
     </div>
@@ -3324,14 +3332,19 @@ function ibStart() {
       <div>
         <h4>Product Lines</h4>
         <ul class="footer-links">
-          <li><a href="#collections">Main Entrance Doors</a></li>
-          <li><a href="#collections">Pooja Mandir Doors</a></li>
-          <li><a href="#collections">3/4 Doors</a></li>
-          <li><a href="#collections">Partition Grills</a></li>
-          <li><a href="#collections">Brass Railings</a></li>
-          <li><a href="#collections">Name Plates</a></li>
-          <li><a href="#collections">Villa Gates</a></li>
-          <li><a href="#collections">3D Wall Murals</a></li>
+          <li><a href="#collections" data-filter-link="main">Main Doors</a></li>
+          <li><a href="#collections" data-filter-link="pooja">Pooja Doors</a></li>
+          <li><a href="#collections" data-filter-link="doubledoor">Double Doors</a></li>
+          <li><a href="#collections" data-filter-link="traderdoor">3/4 Doors</a></li>
+          <li><a href="#collections" data-filter-link="internaldoors">Internal Doors</a></li>
+          <li><a href="#collections" data-filter-link="railings">Railings</a></li>
+          <li><a href="#collections" data-filter-link="bannister">Banister</a></li>
+          <li><a href="#collections" data-filter-link="gates">Gates</a></li>
+          <li><a href="#collections" data-filter-link="handles">Handles</a></li>
+          <li><a href="#collections" data-filter-link="wallarts">Wall Arts</a></li>
+          <li><a href="#collections" data-filter-link="vaskaals">Vaskaals</a></li>
+          <li><a href="#collections" data-filter-link="nameplates">Name Plates</a></li>
+          <li><a href="#collections" data-filter-link="accessories">Accessories</a></li>
         </ul>
       </div>
       <div>
@@ -3507,6 +3520,14 @@ function ibStart() {
         tab.classList.add('active');
         tab.setAttribute('aria-selected', 'true');
         renderFilter(tab.dataset.filter);
+      });
+    });
+
+    // Footer "Product Lines" links select the matching filter tab
+    document.querySelectorAll('[data-filter-link]').forEach(link => {
+      link.addEventListener('click', () => {
+        const tab = document.querySelector('.filter-tab[data-filter="' + link.dataset.filterLink + '"]');
+        if (tab) tab.click();
       });
     });
 
@@ -3733,6 +3754,18 @@ function ibStart() {
   document.getElementById('productGrid').addEventListener('click', function(e) {
     const trigger = e.target.closest('.lb-trigger');
     if (trigger) openLightbox(trigger);
+  });
+
+  // Clicking a product card (image/title/text) opens that product's photo gallery
+  document.querySelectorAll('#productGrid .product-card').forEach(function(card) {
+    const link = card.querySelector('a[href^="products/"]');
+    if (!link) return;
+    const key = link.getAttribute('href').split('/')[1];
+    card.style.cursor = 'pointer';
+    card.addEventListener('click', function(e) {
+      if (e.target.closest('a')) return;
+      openProductGallery(key, card.dataset.title, 0);
+    });
   });
 
   // Bind close controls after full DOM is ready
