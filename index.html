@@ -1862,6 +1862,8 @@
     }
   </style>
 <!-- Meta Pixel Code -->
+<script src="site-media.js"></script>
+
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', '1132819399508348');
@@ -3547,6 +3549,27 @@ function ibStart() {
     const vp = document.getElementById('reelsViewport');
     if (!vp) return;
     const reelVideos = () => Array.from(vp.querySelectorAll('video'));
+    // Reels uploaded from the admin app are shown first (loaded from site-media.js)
+    const addUploadedReels = () => {
+      if (!window.loadSiteMedia) return;
+      window.loadSiteMedia('reel').then(list => {
+        const track = document.getElementById('reelsTrack');
+        list.filter(m => m.kind === 'video').reverse().forEach(m => {
+          const card = document.createElement('div');
+          card.className = 'reel-card';
+          const v = document.createElement('video');
+          v.src = m.src; v.poster = m.poster;
+          v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'none';
+          const btn = document.createElement('button');
+          btn.type = 'button'; btn.className = 'reel-sound';
+          btn.setAttribute('aria-label', 'Turn sound on or off');
+          btn.innerHTML = '&#128263;';
+          card.append(v, btn);
+          track.prepend(card);
+          io.observe(v);
+        });
+      });
+    };
     const step = () => { const c = vp.querySelector('.reel-card'); return c ? c.offsetWidth + 20 : 300; };
     document.getElementById('reelsPrev').addEventListener('click', () => vp.scrollBy({ left: -step(), behavior: 'smooth' }));
     document.getElementById('reelsNext').addEventListener('click', () => {
@@ -3561,6 +3584,7 @@ function ibStart() {
       });
     }, { root: vp, threshold: [0, 0.6] });
     reelVideos().forEach(v => io.observe(v));
+    addUploadedReels();
     vp.addEventListener('click', e => {
       const btn = e.target.closest('.reel-sound');
       if (!btn) return;
@@ -3661,6 +3685,28 @@ function ibStart() {
     }, { passive: true });
 
     goTo(0);
+
+    // Photos uploaded from the admin app are shown first (loaded from site-media.js)
+    if (window.loadSiteMedia) {
+      window.loadSiteMedia('gallery').then(function(list) {
+        var photos = list.filter(function(m) { return m.kind === 'image'; });
+        if (!photos.length) return;
+        var overlay = '<div class="g-overlay"><svg width="26" height="26" fill="none" stroke="white" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></div>';
+        var frag = document.createDocumentFragment();
+        photos.forEach(function(m) {
+          var d = document.createElement('div');
+          d.className = 'gallery-item';
+          d.dataset.src = m.src;
+          d.innerHTML = '<img loading="lazy" decoding="async" alt="Antique Designs Work">' + overlay;
+          d.firstChild.src = m.thumb;
+          frag.appendChild(d);
+        });
+        grid.insertBefore(frag, grid.firstChild);
+        items = Array.from(grid.querySelectorAll('.gallery-item'));
+        total = items.length;
+        goTo(0);
+      });
+    }
 
     // Gallery fullscreen lightbox
     var glb = document.getElementById('glb');

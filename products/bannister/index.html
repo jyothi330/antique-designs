@@ -142,9 +142,13 @@ fbq('track', 'PageView');
   <div class="lbox-counter" id="lboxCounter"></div>
 </div>
 
+<script src="../../site-media.js"></script>
 <script>
   (function(){
-    var imgs = Array.from(document.querySelectorAll('.photo-item img'));
+    var imgs = [];
+    function refreshImgs() { imgs = Array.from(document.querySelectorAll('.photo-item img')); }
+    refreshImgs();
+    function fullSrc(i) { return imgs[i].dataset.full || imgs[i].src; }
     var lbox = document.getElementById('lbox');
     var lboxImg = document.getElementById('lboxImg');
     var lboxCounter = document.getElementById('lboxCounter');
@@ -152,7 +156,7 @@ fbq('track', 'PageView');
 
     function open(i) {
       idx = i;
-      lboxImg.src = imgs[idx].src;
+      lboxImg.src = fullSrc(idx);
       lboxCounter.textContent = (idx+1) + ' / ' + imgs.length;
       lbox.classList.add('open');
       document.body.style.overflow = 'hidden';
@@ -164,12 +168,15 @@ fbq('track', 'PageView');
     }
     function nav(dir) {
       idx = (idx + dir + imgs.length) % imgs.length;
-      lboxImg.src = imgs[idx].src;
+      lboxImg.src = fullSrc(idx);
       lboxCounter.textContent = (idx+1) + ' / ' + imgs.length;
     }
 
-    imgs.forEach(function(img, i) {
-      img.parentElement.addEventListener('click', function(){ open(i); });
+    document.getElementById('photoGrid').addEventListener('click', function(e) {
+      var item = e.target.closest('.photo-item');
+      if (!item) return;
+      refreshImgs();
+      open(Array.from(document.querySelectorAll('.photo-item')).indexOf(item));
     });
     document.getElementById('lboxClose').addEventListener('click', close);
     document.getElementById('lboxPrev').addEventListener('click', function(){ nav(-1); });
@@ -181,6 +188,27 @@ fbq('track', 'PageView');
       if (e.key === 'ArrowLeft') nav(-1);
       if (e.key === 'ArrowRight') nav(1);
     });
+
+    // Photos uploaded from the admin app (site-media.js) are added after the original ones
+    if (window.loadSiteMedia) {
+      window.loadSiteMedia('product', 'bannister').then(function(list) {
+        var photos = list.filter(function(m) { return m.kind === 'image'; });
+        if (!photos.length) return;
+        var grid = document.getElementById('photoGrid');
+        var n = grid.querySelectorAll('.photo-item').length;
+        photos.forEach(function(m) {
+          n++;
+          var d = document.createElement('div');
+          d.className = 'photo-item';
+          d.innerHTML = '<span class="photo-num">' + n + '</span><img loading="lazy" decoding="async" alt="">';
+          var im = d.querySelector('img');
+          im.src = m.thumb; im.dataset.full = m.src; im.alt = m.title || 'Photo ' + n;
+          grid.appendChild(d);
+        });
+        document.querySelector('.gallery-count').textContent = n + ' handcrafted pieces';
+        refreshImgs();
+      });
+    }
   })();
 </script>
 </body>
