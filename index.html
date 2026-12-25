@@ -4453,6 +4453,7 @@ function ibStart() {
     wa.href = 'https://wa.me/919620202221?text=Enquiry%20about%20' + encodeURIComponent(data.title);
 
     grid.innerHTML = '';
+    grid.dataset.key = key;
     for (let i = 1; i <= data.count; i++) {
       const img = document.createElement('img');
       img.src     = data.folder + i + '.jpg';
@@ -4460,6 +4461,21 @@ function ibStart() {
       img.loading = 'lazy';
       img.onclick = function() { openFullImg(this.src); };
       grid.appendChild(img);
+    }
+
+    // Photos uploaded from the admin app are added after the original ones
+    if (window.loadSiteMedia) {
+      window.loadSiteMedia('product', key).then(function(list) {
+        if (grid.dataset.key !== key) return; // a different gallery was opened meanwhile
+        list.filter(function(m) { return m.kind === 'image'; }).forEach(function(m, i) {
+          const img = document.createElement('img');
+          img.src     = m.thumb;
+          img.alt     = m.title || data.title + ' ' + (data.count + i + 1);
+          img.loading = 'lazy';
+          img.onclick = function() { openFullImg(m.src); };
+          grid.appendChild(img);
+        });
+      });
     }
 
     modal.style.display = 'block';
