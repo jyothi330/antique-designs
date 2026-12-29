@@ -49,8 +49,8 @@
     .pcard{background:#fff;border-radius:14px;overflow:hidden;border:1px solid rgba(160,104,8,0.14);transition:box-shadow 0.2s,transform 0.2s}
     .pcard:hover{box-shadow:0 8px 32px rgba(160,104,8,0.18);transform:translateY(-3px)}
     .pcard[data-hidden="true"]{display:none}
-    .pcard-imgs{display:grid;grid-template-columns:1fr 1fr;gap:3px;height:240px;position:relative}
-    .pcard-imgs img{width:100%;height:120px;object-fit:cover}
+    .pcard-imgs{cursor:pointer;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:100%;gap:3px;height:200px;position:relative;overflow:hidden}
+    .pcard-imgs img{width:100%;height:100%;min-height:0;object-fit:cover}
     .card-tag{position:absolute;top:12px;right:12px;background:rgba(26,14,4,0.75);color:#f0dcb4;font-size:10px;font-weight:700;letter-spacing:1px;padding:4px 10px;border-radius:50px;text-transform:uppercase}
     .pcard-body{padding:18px 18px 16px}
     .pcard-body h3{font-family:'Cinzel',serif;font-size:16px;font-weight:800;color:#1e1208;margin-bottom:6px}
@@ -276,7 +276,6 @@ fbq('track', 'PageView');
       <div class="pcard-imgs">
         <img src="products/gates/gate_1.jpg" alt="Gates 1" loading="lazy">
         <img src="products/gates/gate_4.jpg" alt="Gates 4" loading="lazy">
-        <img src="products/gates/gate_7.jpg" alt="Gates 7" loading="lazy">
         <span class="card-tag">Gates</span>
       </div>
       <div class="pcard-body">
@@ -424,6 +423,14 @@ fbq('track', 'PageView');
       });
       noResults.style.display = visible === 0 ? 'block' : 'none';
     });
+  });
+
+  // Clicking a card's images opens the same page as "Show More"
+  cards.forEach(function(card) {
+    var link = card.querySelector('.btn-show');
+    var imgs = card.querySelector('.pcard-imgs');
+    if (!link || !imgs) return;
+    imgs.addEventListener('click', function() { window.location.href = link.href; });
   });
 </script>
 </body>
